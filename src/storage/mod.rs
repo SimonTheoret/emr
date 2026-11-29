@@ -1,8 +1,8 @@
 use ron::{de, ser::to_string_pretty};
 use std::{
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
-    time,
 };
 
 use crate::Format;
@@ -11,6 +11,9 @@ use std::error::Error;
 use thiserror::Error;
 mod fs_matcher;
 mod fs_recorder;
+
+pub use fs_matcher::FSMatcher;
+pub use fs_recorder::FSRecorder;
 
 #[derive(Debug, Error)]
 pub enum StorageRecorderError {
@@ -29,8 +32,7 @@ pub enum StorageRecorderError {
 }
 
 pub trait Recorder: Sized {
-    fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageRecorderError>;
-    fn save(&mut self, exchange: Exchange) -> Result<(), StorageRecorderError>;
+    fn save(&self, exchange: Exchange) -> Result<(), StorageRecorderError>;
 }
 
 #[derive(Debug, Error)]
@@ -41,10 +43,18 @@ pub enum StorageMatcherError {
     ReadFileError(io::Error, PathBuf),
     #[error("could not deserialize the exchange at {1}. Underlying issue: {0}")]
     ExchangeSerializationError(DeserializationError, PathBuf),
+    #[error(
+        "file at {:?} does not have the expected filename: {:?}",
+        path,
+        expected_filename
+    )]
+    ExchangeSerializationFilenameError {
+        path: PathBuf,
+        expected_filename: OsString,
+    },
 }
 
 pub trait Matcher: Sized {
-    fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError>;
     fn matches<'a>(&'a self, id: Id) -> Option<&'a Exchange>;
 }
 
@@ -77,6 +87,9 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
     }
 }
 
-fn exchange_file_name(id: Id, ts: time::SystemTime, format: Format) -> String {
-    format!("{:?}-{:?}.{}", id, ts, format)
+fn exchange_file_name(id: Id, format: Format) -> OsString {
+    // We do not do any validation for the id. We simply hope the user is giving
+    // us a valid filename.
+    let id_str = String::from_utf8_lossy(&id.slice()).to_ascii_lowercase();
+    format!("{:?}.{}", id_str, format).into()
 }

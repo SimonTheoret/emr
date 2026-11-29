@@ -1,19 +1,13 @@
 use clap::Parser;
-use std::{
-    fmt::Display,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use std::{fmt::Display, path::PathBuf, sync::Arc, time::Instant};
 use tracing::{debug, info, instrument};
 use uuid::Uuid;
 
 use axum::{Router, extract::Request, extract::State, routing::any};
-use eyre::{Context, Result};
+use eyre::{Context, Result, eyre};
 use futures::StreamExt;
 use http_body_util::BodyDataStream as HttpBodyDataStream;
 
-use reqwest::{Client, ClientBuilder};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::spawn,
@@ -21,17 +15,22 @@ use tokio::{
 
 mod cli;
 mod ir;
-pub mod matching;
 mod proxy;
+mod record;
+mod replay;
 mod storage;
 use crate::{
-    cli::Args,
+    cli::{
+        AppMode::{Recording, Replaying},
+        Args, FormatArg,
+    },
     ir::{
         BodyStream, ERMRequest, ERMRequestParts, ERMResponse, ERMResponseParts, FinalRequest,
         FinalResponse, HeadersIR, Mock, StatusCodeIR, TimedFrame, UrlIR, VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
-    storage::MockFileStorage,
+    record::record,
+    storage::FSMatcher,
 };
 
 const SERIALIZATION_EXTENSION: &str = "ron";
@@ -50,6 +49,14 @@ impl Display for Format {
     }
 }
 
+impl From<FormatArg> for Format {
+    fn from(value: FormatArg) -> Self {
+        match value {
+            FormatArg::Ron => Format::Ron,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Config {
     destination: UrlIR,
@@ -59,7 +66,7 @@ struct Config {
 
 async fn send_request(
     req: ERMRequest,
-    state: AppState,
+    state: RecordingState,
     id: Uuid,
     channel: UnboundedSender<TimedFrame>,
 ) -> Result<ERMResponse> {
@@ -110,10 +117,9 @@ async fn send_request(
 }
 
 #[derive(Clone)]
-struct AppState {
-    client: Client,
+struct ReplayingState {
     config: Config,
-    storage: Arc<Mutex<MockFileStorage>>,
+    storage: Arc<FSMatcher>,
 }
 
 async fn serialize_response(
@@ -151,7 +157,7 @@ async fn serialize_request(
 }
 
 #[instrument(skip(app_state, req))]
-async fn handle_request(State(app_state): State<AppState>, req: Request) -> ERMResponse {
+async fn handle_request(State(app_state): State<RecordingState>, req: Request) -> ERMResponse {
     let id = Uuid::now_v7();
     let mock_dir = app_state.config.mock_dir.clone();
     let storage = app_state.storage.clone();
@@ -178,29 +184,12 @@ async fn handle_request(State(app_state): State<AppState>, req: Request) -> ERMR
     res
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    tracing_subscriber::fmt().init();
-    let args = Args::parse();
-    info!("Tracing subscriber initialized");
-    let config = Config {
-        destination: args.destination,
-        mock_dir: args.mock_dir,
-    };
-    let storage = Arc::new(Mutex::new(
-        MockFileStorage::new(&config.mock_dir, SERIALIZATION_EXTENSION)
-            .expect("Error when creating the storage"),
-    ));
-    let client = ClientBuilder::new()
-        .use_rustls_tls()
-        .user_agent("erm")
-        .build()
-        .expect("could not build the Reqwest client");
-    let state = AppState {
-        client,
-        config,
-        storage,
-    };
+async fn replay(args: Args, config: Config) -> Result<()> {
+    let storage = Arc::new(
+        FSMatcher::new(&config.mock_dir, args.format.into())
+            .map_err(|err| eyre!("Could not initialize the replaying matcher: {err}"))?,
+    );
+    let state = ReplayingState { config, storage };
 
     let app = Router::new()
         .route("/", any(handle_request))
@@ -210,4 +199,20 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt().init();
+    let args = Args::parse();
+    info!("Tracing subscriber initialized");
+    let config = Config {
+        destination: args.destination.clone(),
+        mock_dir: args.mock_dir.clone(),
+        format: args.format.into(),
+    };
+    match args.mode {
+        Replaying => replay(args, config).await,
+        Recording => record(args, config).await,
+    }
 }

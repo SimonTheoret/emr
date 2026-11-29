@@ -1,19 +1,35 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use eyre::{Result, bail};
 use std::path::PathBuf;
 use url::Url;
 
 use crate::ir::UrlIR;
 
+#[derive(Debug, Clone, ValueEnum, Copy)]
+pub enum AppMode {
+    Recording,
+    Replaying,
+}
+
+#[derive(Debug, Clone, ValueEnum, Default, Copy)]
+pub enum FormatArg {
+    #[default]
+    Ron,
+}
+
 #[derive(Debug, Parser)]
 #[command(version, about = "Record and replay proxy", long_about = None)]
 pub struct Args {
-    #[arg(long , short, value_parser = parse_destination)]
+    #[arg( short, value_parser = parse_destination)]
     pub destination: UrlIR,
     #[arg(short, long, default_value = "mocks")]
     pub mock_dir: PathBuf,
-    #[arg(short, default_value = "4321")]
+    #[arg(short, long, default_value = "4321")]
     pub port: u16,
+    #[arg(short, long)]
+    pub mode: AppMode,
+    #[arg(short, long, default_value = "ron")]
+    pub format: FormatArg,
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.

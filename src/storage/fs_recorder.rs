@@ -9,14 +9,14 @@ use std::{
 use tempfile::TempDir;
 use tracing::error;
 
-struct FSRecorder {
+pub struct FSRecorder {
     dir: PathBuf,
     tx: Sender<Exchange>,
     writer_handle: JoinHandle<()>,
 }
 
-impl Recorder for FSRecorder {
-    fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageRecorderError> {
+impl FSRecorder {
+    pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageRecorderError> {
         create_dir_all(&dir)
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
         let (tx, rx) = channel::<Exchange>();
@@ -26,8 +26,7 @@ impl Recorder for FSRecorder {
         let f = move |ex: Exchange| -> Result<(), StorageRecorderError> {
             let id = ex.give_id().clone();
             let content = crate::storage::serialize(ex, format)?;
-            let ts = std::time::SystemTime::now();
-            let fname = exchange_file_name(id, ts, format);
+            let fname = exchange_file_name(id, format);
             let tmp_path = tmp_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
@@ -44,7 +43,8 @@ impl Recorder for FSRecorder {
                 match res {
                     Result::Ok(_) => {}
                     Result::Err(e) => {
-                        error!("Error with exchange {:#?}: {}", id, e)
+                        error!("Error with exchange {:#?}: {}", id, e);
+                        panic!("Error when writing exchange: {e}")
                     }
                 }
             }
@@ -55,7 +55,12 @@ impl Recorder for FSRecorder {
             writer_handle: handle,
         })
     }
-    fn save(&mut self, exchange: Exchange) -> Result<(), StorageRecorderError> {
+    pub fn close(self) {
+        self.writer_handle.join();
+    }
+}
+impl Recorder for FSRecorder {
+    fn save(&self, exchange: Exchange) -> Result<(), StorageRecorderError> {
         self.tx
             .send(exchange)
             .map_err(|err| StorageRecorderError::WriterClosed(Box::new(err)))
