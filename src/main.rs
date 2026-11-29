@@ -1,5 +1,6 @@
 use clap::Parser;
 use std::{
+    fmt::Display,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
@@ -35,10 +36,25 @@ use crate::{
 
 const SERIALIZATION_EXTENSION: &str = "ron";
 
+#[derive(Debug, Default, Clone, Copy)]
+pub enum Format {
+    #[default]
+    Ron,
+}
+
+impl Display for Format {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Format::Ron => "ron".fmt(f),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Config {
     destination: UrlIR,
     mock_dir: PathBuf,
+    format: Format,
 }
 
 async fn send_request(
