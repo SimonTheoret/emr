@@ -7,3 +7,4 @@
 **/*.drawio.dtmp
 /result
 **/__pycache__
+/image

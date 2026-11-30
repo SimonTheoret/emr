@@ -130,6 +130,10 @@
                 "/dev/null"
                 "http://127.0.0.1:4321/__health"
               ];
+              # Docker stores health check durations in nanoseconds.
+              Healthcheck.StartPeriod = 30 * 1000000000;
+              Healthcheck.StartInterval = 1000000000;
+              Healthcheck.Interval = 5 * 1000000000;
             };
           };
 

@@ -38,6 +38,7 @@ async fn shutdown_signal() {
 
 #[inline]
 async fn health() -> StatusCode {
+    info!("Health is OK");
     StatusCode::OK
 }
 
