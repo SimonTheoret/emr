@@ -126,10 +126,12 @@ async fn record_request(
                 let ex = Exchange::new((req, delay).into(), rep, id.clone());
                 if let Err(e) = storage.save(ex) {
                     error!("Error with exchange when saving {:#?}: {}", id.clone(), e);
+                    panic!("{:?}", e);
                 }
             }
             Err(e) => {
                 error!("Error with exchange {:#?}: {}", id.clone(), e);
+                panic!("{:?}", e);
             }
         }
     });

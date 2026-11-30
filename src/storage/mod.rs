@@ -1,5 +1,6 @@
 use ron::{de, ser::to_string_pretty};
 use std::{ffi::OsString, io, path::PathBuf};
+use tracing::{Level, instrument};
 
 use crate::Format;
 use crate::ir::{Exchange, Id};
@@ -83,9 +84,11 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
     }
 }
 
+#[instrument(level = Level::INFO)]
 fn exchange_file_name(id: Id, format: Format) -> OsString {
     // We do not do any validation for the id. We simply hope the user is giving
     // us a valid filename.
     let id_str = String::from_utf8_lossy(id.slice()).to_ascii_lowercase();
-    format!("{:?}.{}", id_str, format).into()
+    dbg!(&id_str);
+    format!("{}.{}", id_str, format).into()
 }

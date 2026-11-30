@@ -20,9 +20,9 @@ pub enum FormatArg {
 #[derive(Debug, Parser)]
 #[command(version, about = "Record and replay proxy", long_about = None)]
 pub struct Args {
-    #[arg( short, value_parser = parse_destination)]
+    #[arg( short='D', value_parser = parse_destination)]
     pub destination: UrlIR,
-    #[arg(short, long, default_value = "mocks")]
+    #[arg(short = 'd', long, default_value = "mocks")]
     pub mock_dir: PathBuf,
     #[arg(short, long, default_value = "4321")]
     pub port: u16,

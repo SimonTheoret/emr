@@ -16,20 +16,22 @@ pub struct FSRecorder {
 
 impl FSRecorder {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageRecorderError> {
+        let owned_dir = dir.as_ref().to_owned();
         create_dir_all(&dir)
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
         let (tx, rx) = channel::<Exchange>();
 
         let tmp_dir = TempDir::new().map_err(StorageRecorderError::CreateTmpDirError)?;
-        let dir_owned = dir.as_ref().to_path_buf();
-        let f = move |ex: Exchange| -> Result<(), StorageRecorderError> {
+        let f = move |dir_ref: &Path, ex: Exchange| -> Result<(), StorageRecorderError> {
             let id = ex.give_id().clone();
             let content = crate::storage::serialize(ex, format)?;
             let fname = exchange_file_name(id, format);
             let tmp_path = tmp_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
-            let dest = dir_owned.join(&fname);
+            let dest = dir_ref.join(&fname);
+            create_dir_all(dir_ref)
+                .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir_ref)))?;
             std::fs::rename(&tmp_path, &dest)
                 .map_err(|err| StorageRecorderError::RenameError(err, tmp_path, dest))?;
             Ok(())
@@ -38,7 +40,7 @@ impl FSRecorder {
         let handle = thread::spawn(move || {
             for ex in rx.iter() {
                 let id = ex.give_id().clone();
-                let res = f(ex);
+                let res = f(&owned_dir, ex);
                 match res {
                     Result::Ok(_) => {}
                     Result::Err(e) => {
