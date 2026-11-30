@@ -1,4 +1,9 @@
-use axum::{Router, handler::Handler, routing::any};
+use axum::{
+    Router,
+    handler::Handler,
+    routing::{any, get},
+};
+use http::StatusCode;
 use tokio::signal;
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -31,6 +36,11 @@ async fn shutdown_signal() {
     }
 }
 
+#[inline]
+async fn health() -> StatusCode {
+    StatusCode::OK
+}
+
 pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A> + Copy>(
     port: u16,
     state: A,
@@ -38,6 +48,7 @@ pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A
 ) {
     let app = Router::new()
         .route("/", any(handler))
+        .route("/__health", get(health))
         .route("/{*wildcard}", any(handler))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());

@@ -57,7 +57,7 @@
             inherit version;
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = false;
+            doInstallCheck = true;
             inherit installCheckPhase;
             postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
@@ -69,7 +69,7 @@
             inherit version;
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = false;
+            doInstallCheck = true;
             inherit installCheckPhase;
             postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
@@ -86,6 +86,22 @@
             inherit pkgs;
             erm = ermPackageStatic;
           };
+          healthcheckBusyBox =
+            (pkgs.pkgsStatic.busybox.override {
+              enableMinimal = true;
+              enableAppletSymlinks = false;
+              extraConfig = ''
+                CONFIG_BUSYBOX y
+                CONFIG_SH_IS_ASH n
+                CONFIG_SH_IS_NONE y
+                CONFIG_WGET y
+              '';
+            }).overrideAttrs
+              {
+                postInstall = "";
+                separateDebugInfo = false;
+                stripAllList = [ "bin" ];
+              };
         in
         {
           packages.default = ermPackage;
@@ -101,7 +117,18 @@
 
             config = {
               Entrypoint = [
-                "${ermPackageStatic}/bin/hello"
+                "${pkgs.lib.getExe ermPackageStatic}"
+              ];
+              # A single-applet BusyBox executable runs wget directly.
+              Healthcheck.Test = [
+                "CMD"
+                (pkgs.lib.getExe healthcheckBusyBox)
+                "-q"
+                "-Y"
+                "off"
+                "-O"
+                "/dev/null"
+                "http://127.0.0.1:4321/__health"
               ];
             };
           };
