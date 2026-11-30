@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use super::{ERMResponseParts, TimedFrame};
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FinalResponse {
     pub parts: ERMResponseParts,
     pub body: Vec<TimedFrame>,

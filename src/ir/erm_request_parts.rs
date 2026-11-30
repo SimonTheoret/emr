@@ -9,7 +9,6 @@ pub struct ERMRequestParts {
     pub version: VersionIR,
     pub headers: HeadersIR,
     pub uri: UriIR,
-    pub id: Uuid,
 }
 
 impl ERMRequestParts {

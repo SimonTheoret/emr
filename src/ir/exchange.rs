@@ -8,6 +8,11 @@ pub struct Exchange {
     rep: FinalResponse,
     id: Id,
 }
+impl Exchange {
+    pub fn new(req: FinalRequest, rep: FinalResponse, id: Id) -> Self {
+        Self { req, rep, id }
+    }
+}
 
 impl Exchange {
     pub fn give_id(&self) -> &Id {

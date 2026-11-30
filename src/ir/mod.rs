@@ -18,7 +18,7 @@ mod uri;
 mod url;
 mod version;
 
-pub use body_stream::BodyStream;
+pub use body_stream::{BodyStream, BodyStreamWithAcc};
 pub use erm_request::ERMRequest;
 pub use erm_request_parts::ERMRequestParts;
 pub use erm_response::ERMResponse;
