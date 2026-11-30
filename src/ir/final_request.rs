@@ -3,19 +3,13 @@ use std::time::Duration;
 
 use crate::ir::ERMRequest;
 
-use super::{ERMRequestParts, HeadersIR};
+use super::ERMRequestParts;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FinalRequest {
     pub parts: ERMRequestParts,
     pub body: Bytes,
     pub delay: Duration,
-}
-
-impl FinalRequest {
-    pub fn headers(&self) -> &HeadersIR {
-        &self.parts.headers
-    }
 }
 
 impl From<(ERMRequest, Duration)> for FinalRequest {

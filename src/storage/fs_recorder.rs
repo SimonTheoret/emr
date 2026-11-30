@@ -10,9 +10,8 @@ use tempfile::TempDir;
 use tracing::error;
 
 pub struct FSRecorder {
-    dir: PathBuf,
     tx: Sender<Exchange>,
-    writer_handle: JoinHandle<()>,
+    _writer_handle: JoinHandle<()>,
 }
 
 impl FSRecorder {
@@ -21,7 +20,7 @@ impl FSRecorder {
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
         let (tx, rx) = channel::<Exchange>();
 
-        let tmp_dir = TempDir::new().map_err(|e| StorageRecorderError::CreateTmpDirError(e))?;
+        let tmp_dir = TempDir::new().map_err(StorageRecorderError::CreateTmpDirError)?;
         let dir_owned = dir.as_ref().to_path_buf();
         let f = move |ex: Exchange| -> Result<(), StorageRecorderError> {
             let id = ex.give_id().clone();
@@ -30,7 +29,7 @@ impl FSRecorder {
             let tmp_path = tmp_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
-            let dest = (&dir_owned).join(&fname);
+            let dest = dir_owned.join(&fname);
             std::fs::rename(&tmp_path, &dest)
                 .map_err(|err| StorageRecorderError::RenameError(err, tmp_path, dest))?;
             Ok(())
@@ -50,15 +49,12 @@ impl FSRecorder {
             }
         });
         Ok(Self {
-            dir: dir.as_ref().to_owned(),
             tx,
-            writer_handle: handle,
+            _writer_handle: handle,
         })
     }
-    pub fn close(self) {
-        self.writer_handle.join();
-    }
 }
+
 impl Recorder for FSRecorder {
     fn save(&self, exchange: Exchange) -> Result<(), StorageRecorderError> {
         self.tx

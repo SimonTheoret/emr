@@ -5,6 +5,6 @@ pub struct Id(pub Bytes);
 
 impl Id {
     pub fn slice(&self) -> &[u8] {
-        &self.0.as_ref()
+        self.0.as_ref()
     }
 }

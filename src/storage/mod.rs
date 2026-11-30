@@ -1,9 +1,5 @@
 use ron::{de, ser::to_string_pretty};
-use std::{
-    ffi::OsString,
-    io,
-    path::{Path, PathBuf},
-};
+use std::{ffi::OsString, io, path::PathBuf};
 
 use crate::Format;
 use crate::ir::{Exchange, Id};
@@ -37,29 +33,29 @@ pub trait Recorder: Sized {
 
 #[derive(Debug, Error)]
 pub enum StorageMatcherError {
-    #[error("could not walk directory '{1}. Underlying issue: {0}")]
-    RecursiveDirWalkingError(io::Error, PathBuf),
-    #[error("error reading '{1}. Underlying issue: {0}")]
-    ReadFileError(io::Error, PathBuf),
     #[error("could not deserialize the exchange at {1}. Underlying issue: {0}")]
-    ExchangeSerializationError(DeserializationError, PathBuf),
+    ExchangeSerialization(DeserializationError, PathBuf),
     #[error(
         "file at {:?} does not have the expected filename: {:?}",
         path,
         expected_filename
     )]
-    ExchangeSerializationFilenameError {
+    ExchangeSerializationFilename {
         path: PathBuf,
         expected_filename: OsString,
     },
+    #[error("error reading '{1}. Underlying issue: {0}")]
+    ReadFile(io::Error, PathBuf),
+    #[error("could not walk directory '{1}. Underlying issue: {0}")]
+    RecursiveDirWalking(io::Error, PathBuf),
 }
 
 pub trait Matcher: Sized {
-    fn matches<'a>(&'a self, id: Id) -> Option<&'a Exchange>;
+    fn matches(&self, id: Id) -> Option<&Exchange>;
 }
 
 #[derive(Debug, Error)]
-struct SerializationError(Box<dyn Error>);
+pub struct SerializationError(Box<dyn Error>);
 impl std::fmt::Display for SerializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -74,7 +70,7 @@ fn serialize(ex: Exchange, format: Format) -> Result<String, SerializationError>
 }
 
 #[derive(Debug, Error)]
-struct DeserializationError(Box<dyn Error>);
+pub struct DeserializationError(Box<dyn Error>);
 impl std::fmt::Display for DeserializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -90,6 +86,6 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
 fn exchange_file_name(id: Id, format: Format) -> OsString {
     // We do not do any validation for the id. We simply hope the user is giving
     // us a valid filename.
-    let id_str = String::from_utf8_lossy(&id.slice()).to_ascii_lowercase();
+    let id_str = String::from_utf8_lossy(id.slice()).to_ascii_lowercase();
     format!("{:?}.{}", id_str, format).into()
 }

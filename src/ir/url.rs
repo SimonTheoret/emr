@@ -19,12 +19,6 @@ impl FromStr for UrlIR {
     }
 }
 
-impl UrlIR {
-    pub fn parse(s: &str) -> Result<Self> {
-        Self::from_str(s)
-    }
-}
-
 impl From<Url> for UrlIR {
     fn from(value: Url) -> Self {
         Self(value)
@@ -44,23 +38,5 @@ impl DerefMut for UrlIR {
 impl AsRef<str> for UrlIR {
     fn as_ref(&self) -> &str {
         self.0.as_str()
-    }
-}
-impl UrlIR {
-    pub fn as_str(&self) -> &str {
-        self.as_ref()
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    pub(crate) fn url_strategy() -> impl Strategy<Value = UrlIR> {
-        (0_u16..1000)
-            .prop_map(|id| Url::parse(&format!("https://example.test/{id}")).unwrap())
-            .prop_map(UrlIR::from)
     }
 }

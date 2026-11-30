@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Exchange {
-    req: FinalRequest,
-    rep: FinalResponse,
+    pub req: FinalRequest,
+    pub rep: FinalResponse,
     id: Id,
 }
 impl Exchange {
