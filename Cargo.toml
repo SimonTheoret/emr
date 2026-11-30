@@ -34,3 +34,6 @@ tokio-util = "0.7.20"
 [dev-dependencies]
 insta = "1.49.0"
 proptest = "1.9.0"
+
+[profile.release]
+lto = "fat"

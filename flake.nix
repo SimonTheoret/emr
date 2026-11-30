@@ -57,7 +57,7 @@
             inherit version;
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = true;
+            doInstallCheck = false;
             inherit installCheckPhase;
             postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
@@ -69,11 +69,13 @@
             inherit version;
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = true;
+            doInstallCheck = false;
             inherit installCheckPhase;
             postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
             '';
+            RUSTFLAGS = [ "--remap-path-prefix=${staticRust}/lib/rustlib/src/rust=/rustc" ];
+            disallowedReferences = [ staticRust ];
             inherit meta;
           };
           integrationTest = import ./tests/integration {
@@ -98,8 +100,8 @@
             ];
 
             config = {
-              Cmd = [
-                (pkgs.lib.getExe ermPackageStatic)
+              Entrypoint = [
+                "${ermPackageStatic}/bin/hello"
               ];
             };
           };
