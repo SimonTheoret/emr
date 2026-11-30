@@ -1,6 +1,7 @@
 use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, instrument};
 
 use axum::{
@@ -56,6 +57,7 @@ pub async fn record(args: Args, config: Config) {
         client,
         config,
         storage,
+        cancel: CancellationToken::new(),
     };
     serve(args.port, state.clone(), record_request).await;
 
@@ -69,6 +71,7 @@ struct RecordingState {
     client: Client,
     config: Config,
     storage: Arc<FSRecorder>,
+    cancel: CancellationToken,
 }
 
 async fn forward_request(
@@ -111,6 +114,7 @@ async fn record_request(
     let delay = Instant::now() - start;
     let (tx, rx) = channel::<FinalResponse>();
     spawn(async move {
+        let cancel = app_state.cancel.clone();
         let req = erm_req;
         let rep_r = rx.await;
         match rep_r {
@@ -118,11 +122,13 @@ async fn record_request(
                 let ex = Exchange::new((req, delay).into(), rep, id.clone());
                 if let Err(e) = storage.save(ex) {
                     error!("Error with exchange when saving {:#?}: {}", id.clone(), e);
+                    cancel.cancel();
                     panic!("{:?}", e);
                 }
             }
             Err(e) => {
                 error!("Error with exchange {:#?}: {}", id.clone(), e);
+                cancel.cancel();
                 panic!("{:?}", e);
             }
         }
