@@ -89,6 +89,5 @@ fn exchange_file_name(id: Id, format: Format) -> OsString {
     // We do not do any validation for the id. We simply hope the user is giving
     // us a valid filename.
     let id_str = String::from_utf8_lossy(id.slice()).to_ascii_lowercase();
-    dbg!(&id_str);
     format!("{}.{}", id_str, format).into()
 }

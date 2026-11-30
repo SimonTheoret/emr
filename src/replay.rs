@@ -1,13 +1,12 @@
 use http::StatusCode;
 use std::sync::Arc;
 use thiserror::Error;
+use tokio::time::sleep;
 use tracing::instrument;
 
 use axum::{
-    Router,
     extract::{Request, State},
     response::IntoResponse,
-    routing::any,
 };
 use eyre::eyre;
 
@@ -18,6 +17,7 @@ use crate::{
     ir::{
         BodyStreamWithDelayIR, ERMRequest, ERMResponseParts, ERMResponseWithDelay, Id, RequestError,
     },
+    serve::serve,
     storage::{FSMatcher, Matcher},
 };
 
@@ -48,17 +48,18 @@ impl IntoResponse for ReplayError {
 }
 
 #[instrument(skip(app_state, req))]
-async fn handle_request(
+async fn replay_request(
     State(app_state): State<ReplayingState>,
     req: Request,
 ) -> Result<ERMResponseWithDelay, ReplayError> {
     let erm_req = ERMRequest::from_request(req).await?;
     let id = erm_req.id.clone();
     let storage = app_state.storage;
-    let rep = match storage.matches(id.clone()) {
+    let (rep, delay) = match storage.matches(id.clone()) {
         None => Err(ReplayError::NoMatchingRequestId(id))?,
-        Some(val) => &val.rep,
+        Some(val) => (&val.rep, &val.req.delay),
     };
+    sleep(*delay).await;
     let ERMResponseParts {
         url,
         version,
@@ -83,16 +84,5 @@ pub async fn replay(args: Args, config: Config) {
     );
 
     let state = ReplayingState { storage };
-
-    let app = Router::new()
-        .route("/", any(handle_request))
-        .route("/{*wildcard}", any(handle_request))
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port))
-        .await
-        .expect("replay listener init error");
-    axum::serve(listener, app)
-        .await
-        .expect("replay serving init error");
+    serve(args.port, state.clone(), replay_request).await;
 }

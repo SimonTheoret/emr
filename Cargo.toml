@@ -29,6 +29,7 @@ url = { version = "2.5.8", features = ["serde"] }
 uuid = { version = "1.26.0", features = ["serde", "v7"] }
 tempfile = "3.23.0"
 ahash = "0.8.15"
+tokio-util = "0.7.20"
 
 [dev-dependencies]
 insta = "1.49.0"

@@ -16,7 +16,6 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
 
 /// Prefix an incoming origin-form path with the destination's base path.
 pub(crate) fn upstream_url(destination: &UrlIR, uri: &UriIR) -> UrlIR {
-    dbg!(uri);
     let mut upstream: UrlIR = destination.clone();
     let mut path: String = destination.path().trim_end_matches('/').to_owned();
     path.push_str(uri.path());

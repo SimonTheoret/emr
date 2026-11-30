@@ -7,6 +7,7 @@ mod ir;
 mod proxy;
 mod record;
 mod replay;
+mod serve;
 mod storage;
 use crate::{
     cli::{
@@ -55,8 +56,10 @@ async fn main() {
         destination: args.destination.clone(),
         mock_dir: args.mock_dir.clone(),
     };
+    // let token = tokio_util::sync::CancellationToken::new();
+
     match args.mode {
         Replaying => replay(args, config).await,
         Recording => record(args, config).await,
-    }
+    };
 }

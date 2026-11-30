@@ -7,7 +7,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 use tempfile::TempDir;
-use tracing::error;
+use tracing::{error, info};
 
 pub struct FSRecorder {
     tx: Sender<Exchange>,
@@ -54,6 +54,15 @@ impl FSRecorder {
             tx,
             _writer_handle: handle,
         })
+    }
+    pub fn close(self) {
+        info!("Waiting on writer.");
+        let Self { tx, _writer_handle } = self;
+        drop(tx);
+        _writer_handle
+            .join()
+            .expect("error when joining writer thread");
+        info!("Writer is done.");
     }
 }
 

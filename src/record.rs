@@ -4,10 +4,8 @@ use thiserror::Error;
 use tracing::{error, instrument};
 
 use axum::{
-    Router,
     extract::{Request, State},
     response::IntoResponse,
-    routing::any,
 };
 use eyre::{Result, eyre};
 
@@ -22,6 +20,7 @@ use crate::{
         FinalResponse, HeadersIR, RequestError, UrlIR, VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
+    serve::serve,
     storage::{FSRecorder, Recorder},
 };
 
@@ -58,18 +57,11 @@ pub async fn record(args: Args, config: Config) {
         config,
         storage,
     };
+    serve(args.port, state.clone(), record_request).await;
 
-    let app = Router::new()
-        .route("/", any(record_request))
-        .route("/{*wildcard}", any(record_request))
-        .with_state(state.clone());
-
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port))
-        .await
-        .expect("record listener init error");
-    axum::serve(listener, app)
-        .await
-        .expect("record serving init error");
+    if let Some(store) = Arc::into_inner(state.storage) {
+        store.close()
+    }
 }
 
 #[derive(Clone)]
