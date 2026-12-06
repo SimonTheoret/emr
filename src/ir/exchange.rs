@@ -4,13 +4,17 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Exchange {
-    pub req: FinalRequest,
-    pub rep: FinalResponse,
+    pub request: FinalRequest,
+    pub response: FinalResponse,
     id: Id,
 }
 impl Exchange {
-    pub fn new(req: FinalRequest, rep: FinalResponse, id: Id) -> Self {
-        Self { req, rep, id }
+    pub fn new(request: FinalRequest, response: FinalResponse, id: Id) -> Self {
+        Self {
+            request,
+            response,
+            id,
+        }
     }
 }
 

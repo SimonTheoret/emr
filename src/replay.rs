@@ -57,7 +57,7 @@ async fn replay_request(
     let storage = app_state.storage;
     let (rep, delay) = match storage.matches(id.clone()) {
         None => Err(ReplayError::NoMatchingRequestId(id))?,
-        Some(val) => (&val.rep, &val.req.delay),
+        Some(val) => (&val.response, &val.request.delay),
     };
     sleep(*delay).await;
     let ERMResponseParts {
