@@ -61,5 +61,5 @@ pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .expect("replay serving init error");
+        .expect("serving init error");
 }
