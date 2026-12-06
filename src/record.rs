@@ -2,7 +2,7 @@ use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, instrument};
+use tracing::{error, info, instrument};
 
 use axum::{
     extract::{Request, State},
@@ -124,6 +124,8 @@ async fn record_request(
                     error!("Error with exchange when saving {:#?}: {}", id.clone(), e);
                     cancel.cancel();
                     panic!("{:?}", e);
+                } else {
+                    info!("Written id to {:#?} disk", id.clone())
                 }
             }
             Err(e) => {
