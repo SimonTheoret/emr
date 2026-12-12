@@ -76,6 +76,7 @@ async fn replay_request(
     Ok(rep)
 }
 
+#[instrument]
 pub async fn replay(args: Args, config: Config) {
     let storage = Arc::new(
         FSMatcher::new(&config.mock_dir, args.format.into())

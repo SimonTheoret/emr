@@ -42,6 +42,7 @@ impl IntoResponse for RecordError {
     }
 }
 
+#[instrument]
 pub async fn record(args: Args, config: Config) {
     let client = ClientBuilder::new()
         .use_rustls_tls()

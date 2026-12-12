@@ -1,6 +1,7 @@
 use clap::Parser;
 use std::{fmt::Display, path::PathBuf};
-use tracing::info;
+use tracing::{info, level_filters::LevelFilter};
+use tracing_subscriber::EnvFilter;
 
 mod cli;
 mod ir;
@@ -9,6 +10,7 @@ mod record;
 mod replay;
 mod serve;
 mod storage;
+mod tracing;
 use crate::{
     cli::{
         AppMode::{Record, Replay},
@@ -17,6 +19,7 @@ use crate::{
     ir::UrlIR,
     record::record,
     replay::replay,
+    tracing::init_tracing,
 };
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -47,7 +50,7 @@ impl From<FormatArg> for Format {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Config {
     destination: UrlIR,
     mock_dir: PathBuf,
@@ -55,7 +58,7 @@ struct Config {
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt().init();
+    init_tracing();
     let args = Args::parse();
     info!("Tracing subscriber initialized");
     let config = Config {
