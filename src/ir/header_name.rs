@@ -2,21 +2,23 @@ use bytes::Bytes;
 use http::HeaderName;
 use serde::{Deserialize, Serialize};
 
+use super::TextOrBytes;
+
 /// A lowercase representation of an HTTP header name.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(from = "Bytes")]
-#[serde(into = "Bytes")]
-pub struct HeaderNameIR(Bytes);
+pub struct HeaderNameIR(TextOrBytes);
 
 impl HeaderNameIR {
     pub fn new(bytes: Bytes) -> Self {
-        Self(Bytes::copy_from_slice(&bytes.to_ascii_lowercase()))
+        Self(TextOrBytes::from(Bytes::copy_from_slice(
+            &bytes.to_ascii_lowercase(),
+        )))
     }
 }
 
 impl From<HeaderName> for HeaderNameIR {
     fn from(value: HeaderName) -> Self {
-        Self(Bytes::from_owner(value))
+        Self(TextOrBytes::from(Bytes::from_owner(value)))
     }
 }
 
@@ -28,19 +30,22 @@ impl From<Bytes> for HeaderNameIR {
 
 impl From<HeaderNameIR> for Bytes {
     fn from(value: HeaderNameIR) -> Self {
-        value.0
+        match value.0 {
+            TextOrBytes::Bytes(b) => b,
+            TextOrBytes::Text(t) => Bytes::from_owner(t),
+        }
     }
 }
 
 impl PartialEq<Vec<u8>> for HeaderNameIR {
     fn eq(&self, other: &Vec<u8>) -> bool {
-        self.0 == other
+        self.0.as_ref() == other
     }
 }
 
 impl PartialEq<Bytes> for HeaderNameIR {
     fn eq(&self, other: &Bytes) -> bool {
-        self.0 == other
+        self.0.as_ref() == other
     }
 }
 
