@@ -11,7 +11,7 @@ mod serve;
 mod storage;
 use crate::{
     cli::{
-        AppMode::{Recording, Replaying},
+        AppMode::{Record, Replay},
         Args, FormatArg,
     },
     ir::UrlIR,
@@ -64,7 +64,7 @@ async fn main() {
     };
 
     match args.mode {
-        Replaying => replay(args, config).await,
-        Recording => record(args, config).await,
+        Replay => replay(args, config).await,
+        Record => record(args, config).await,
     };
 }

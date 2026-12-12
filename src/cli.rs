@@ -7,8 +7,8 @@ use crate::ir::UrlIR;
 
 #[derive(Debug, Clone, ValueEnum, Copy)]
 pub enum AppMode {
-    Recording,
-    Replaying,
+    Record,
+    Replay,
 }
 
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
