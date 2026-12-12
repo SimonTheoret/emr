@@ -6,6 +6,8 @@ use super::TextOrBytes;
 
 /// A lowercase representation of an HTTP header name.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(from = "TextOrBytes")]
+#[serde(into = "TextOrBytes")]
 pub struct HeaderNameIR(TextOrBytes);
 
 impl HeaderNameIR {
@@ -13,6 +15,24 @@ impl HeaderNameIR {
         Self(TextOrBytes::from(Bytes::copy_from_slice(
             &bytes.to_ascii_lowercase(),
         )))
+    }
+}
+
+impl From<TextOrBytes> for HeaderNameIR {
+    fn from(value: TextOrBytes) -> Self {
+        match value {
+            TextOrBytes::Bytes(b) => Self::new(b),
+            TextOrBytes::Text(mut t) => {
+                t.make_ascii_lowercase();
+                Self(TextOrBytes::Text(t))
+            }
+        }
+    }
+}
+
+impl From<HeaderNameIR> for TextOrBytes {
+    fn from(val: HeaderNameIR) -> Self {
+        val.0
     }
 }
 
@@ -124,22 +144,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn serialization_uses_the_normalized_bytes() {
+    fn serialization_uses_the_normalized_text() {
         let name = HeaderNameIR::new(Bytes::from_static(b"X-Test"));
 
         let serialized = ron::to_string(&name).unwrap();
-        let bytes: Bytes = ron::from_str(&serialized).unwrap();
+        let repr: TextOrBytes = ron::from_str(&serialized).unwrap();
 
-        assert_eq!(bytes, Bytes::from_static(b"x-test"));
+        assert_eq!(repr, TextOrBytes::Text("x-test".to_owned()));
     }
 
     #[test]
     fn deserialization_normalizes_ascii_case() {
-        let serialized = ron::to_string(&Bytes::from_static(b"X-TEST")).unwrap();
+        for repr in [
+            TextOrBytes::Text("X-TEST".to_owned()),
+            TextOrBytes::Bytes(Bytes::from_static(b"X-TEST")),
+        ] {
+            let serialized = ron::to_string(&repr).unwrap();
 
-        let name: HeaderNameIR = ron::from_str(&serialized).unwrap();
+            let name: HeaderNameIR = ron::from_str(&serialized).unwrap();
 
-        assert_eq!(name, Bytes::from_static(b"x-test"));
+            assert_eq!(name, Bytes::from_static(b"x-test"));
+        }
     }
 
     proptest! {
