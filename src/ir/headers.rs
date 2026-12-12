@@ -21,7 +21,7 @@ impl From<HeaderMap> for HeadersIR {
                     .clone()
                     .expect("HeaderMap values after the first have a preceding name")
             };
-            headers.push((name.into(), Bytes::from_owner(value)));
+            headers.push((name.into(), HeaderValueIR::from(Bytes::from_owner(value))));
         }
 
         Self(headers)
@@ -35,7 +35,7 @@ impl From<HeadersIR> for HeaderMap {
         for (name, value) in value.0 {
             let name_bytes: Bytes = name.into();
             let name = HeaderName::from_bytes(&name_bytes).unwrap();
-            let value = HeaderValue::from_bytes(&value).unwrap();
+            let value = HeaderValue::from_bytes(&Bytes::from(value)).unwrap();
             map.append(name, value);
         }
 

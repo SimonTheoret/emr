@@ -1,3 +1,3 @@
-use bytes::Bytes;
+use super::TextOrBytes;
 
-pub type HeaderValueIR = Bytes;
+pub type HeaderValueIR = TextOrBytes;
