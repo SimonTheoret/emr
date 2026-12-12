@@ -8,6 +8,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     flake-utils.url = "github:numtide/flake-utils";
+    crane.url = "github:ipetkov/crane/v0.24.0";
   };
 
   outputs =
@@ -15,6 +16,7 @@
       nixpkgs,
       rust-overlay,
       flake-utils,
+      crane,
       ...
     }:
     flake-utils.lib.eachSystem
@@ -31,32 +33,28 @@
           overlays = [ (import rust-overlay) ];
           pkgs = import nixpkgs { inherit system overlays; };
           rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          erm = (import ./nix/erm.nix) {
-            pkgs = pkgs;
-            name = name;
-            version = version;
-            static = false;
-          };
-          ermStatic = (import ./nix/erm.nix) {
-            pkgs = pkgs;
-            name = name;
-            version = version;
-            static = true;
-          };
-          ermSlimStatic = (import ./nix/erm.nix) {
-            pkgs = pkgs;
-            name = name;
-            version = version;
-            static = true;
-            features = [ ];
-          };
-          ermSlim = (import ./nix/erm.nix) {
-            pkgs = pkgs;
-            name = name;
-            version = version;
-            static = false;
-            features = [ ];
-          };
+          erm =
+            ((import ./nix/erm.nix) {
+              inherit pkgs crane;
+              static = false;
+            }).erm;
+          ermStatic =
+            ((import ./nix/erm.nix) {
+              inherit pkgs crane;
+              static = true;
+            }).erm;
+          ermSlimStatic =
+            ((import ./nix/erm.nix) {
+              inherit pkgs crane;
+              static = true;
+              features = [ ];
+            }).erm;
+          ermSlim =
+            ((import ./nix/erm.nix) {
+              inherit pkgs crane;
+              static = false;
+              features = [ ];
+            }).erm;
 
           integrationTest = import ./tests/integration {
             inherit pkgs;
