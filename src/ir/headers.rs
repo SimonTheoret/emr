@@ -33,8 +33,7 @@ impl From<HeadersIR> for HeaderMap {
         let mut map = Self::with_capacity(1 << 5);
 
         for (name, value) in value.0 {
-            let name_bytes: Bytes = name.into();
-            let name = HeaderName::from_bytes(&name_bytes).unwrap();
+            let name = HeaderName::from(name);
             let value = HeaderValue::from_bytes(&Bytes::from(value)).unwrap();
             map.append(name, value);
         }
