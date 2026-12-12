@@ -125,7 +125,7 @@ async fn record_request(
                     cancel.cancel();
                     panic!("{:?}", e);
                 } else {
-                    info!("Written id to {:#?} disk", id.clone())
+                    info!("Written exchange to disk with id: {:#?}", id.clone())
                 }
             }
             Err(e) => {
