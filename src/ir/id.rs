@@ -1,9 +1,10 @@
 use std::fmt::Display;
 
-use bytes::Bytes;
 use serde::{Deserialize, Serialize};
+
+use super::TextOrBytes;
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone, Hash)]
-pub struct Id(pub Bytes);
+pub struct Id(pub TextOrBytes);
 
 impl Id {
     pub fn slice(&self) -> &[u8] {

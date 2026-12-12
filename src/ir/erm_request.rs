@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 
 use crate::ir::{Id, RequestError::BodyTooBig};
 
-use super::{HeadersIR, MethodIR, UriIR, VersionIR};
+use super::{HeadersIR, MethodIR, TextOrBytes, UriIR, VersionIR};
 
 pub const ERM_HEADER_NAME: &str = "x-erm-id";
 
@@ -52,7 +52,7 @@ impl ERMRequest {
             version: version.into(),
             headers: headers.into(),
             uri: uri.into(),
-            id: Id(id),
+            id: Id(TextOrBytes::from(id)),
         })
     }
 }
