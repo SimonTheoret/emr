@@ -1,5 +1,5 @@
 {
-  description = "A rust development shell";
+  description = "A full flake for developping ERM.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -26,65 +26,45 @@
       (
         system:
         let
-
           manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
           inherit (manifest.package) name version;
           overlays = [ (import rust-overlay) ];
           pkgs = import nixpkgs { inherit system overlays; };
           rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          staticRust = pkgs.pkgsStatic.buildPackages.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          rustPlatform = pkgs.makeRustPlatform {
-            cargo = rust;
-            rustc = rust;
+          erm = (import ./nix/erm.nix) {
+            pkgs = pkgs;
+            name = name;
+            version = version;
+            static = false;
           };
-          staticRustPlatform = pkgs.pkgsStatic.makeRustPlatform {
-            cargo = staticRust;
-            rustc = staticRust;
+          ermStatic = (import ./nix/erm.nix) {
+            pkgs = pkgs;
+            name = name;
+            version = version;
+            static = true;
           };
-          meta = {
-            description = "Record and replay proxy";
-            license = pkgs.lib.licenses.mit;
-            mainProgram = name;
-            maintainers = [ "simon.theoret99@gmail.com" ];
+          ermSlimStatic = (import ./nix/erm.nix) {
+            pkgs = pkgs;
+            name = name;
+            version = version;
+            static = true;
+            features = [ ];
           };
-          installCheckPhase = ''
-            runHook preInstallCheck
-            test "$("$out/bin/${name}" --version)" = "${name} ${version}"
-            runHook postInstallCheck
-          '';
-          ermPackage = rustPlatform.buildRustPackage {
-            pname = name;
-            inherit version;
-            src = ./.;
-            cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = true;
-            inherit installCheckPhase;
-            postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
-            '';
-            inherit meta;
+          ermSlim = (import ./nix/erm.nix) {
+            pkgs = pkgs;
+            name = name;
+            version = version;
+            static = false;
+            features = [ ];
           };
-          ermPackageStatic = staticRustPlatform.buildRustPackage {
-            pname = name;
-            inherit version;
-            src = ./.;
-            cargoLock.lockFile = ./Cargo.lock;
-            doInstallCheck = true;
-            inherit installCheckPhase;
-            postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
-            '';
-            RUSTFLAGS = [ "--remap-path-prefix=${staticRust}/lib/rustlib/src/rust=/rustc" ];
-            disallowedReferences = [ staticRust ];
-            inherit meta;
-          };
+
           integrationTest = import ./tests/integration {
             inherit pkgs;
-            erm = ermPackage;
+            erm = erm;
           };
           integrationTestStatic = import ./tests/integration {
             inherit pkgs;
-            erm = ermPackageStatic;
+            erm = ermStatic;
           };
           healthcheckBusyBox =
             (pkgs.pkgsStatic.busybox.override {
@@ -104,20 +84,22 @@
               };
         in
         {
-          packages.default = ermPackage;
-          packages.static = ermPackageStatic;
+          packages.default = erm;
+          packages.static = ermStatic;
+          packages.slim = ermSlim;
+          packages.slimStatic = ermSlimStatic;
 
           packages.dockerImage = pkgs.pkgsStatic.dockerTools.buildLayeredImage {
             name = "${name}";
             tag = "${version}";
             contents = [
               pkgs.dockerTools.caCertificates
-              ermPackageStatic
+              ermStatic
             ];
 
             config = {
               Entrypoint = [
-                "${pkgs.lib.getExe ermPackageStatic}"
+                "${pkgs.lib.getExe ermStatic}"
               ];
               # A single-applet BusyBox executable runs wget directly.
               Healthcheck.Test = [
@@ -173,7 +155,7 @@
                 let
                   test = import ./tests/integration {
                     inherit pkgs;
-                    erm = ermPackage;
+                    erm = erm;
                     explore = true;
                   };
                 in
@@ -185,7 +167,7 @@
                 let
                   test = import ./tests/integration {
                     inherit pkgs;
-                    erm = ermPackageStatic;
+                    erm = ermStatic;
                     explore = true;
                   };
                 in
