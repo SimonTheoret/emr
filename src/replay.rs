@@ -47,7 +47,7 @@ impl IntoResponse for ReplayError {
     }
 }
 
-#[instrument(skip(app_state, req))]
+#[instrument(skip_all)]
 async fn replay_request(
     State(app_state): State<ReplayingState>,
     req: Request,
@@ -76,7 +76,7 @@ async fn replay_request(
     Ok(rep)
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn replay(args: Args, config: Config) {
     let storage = Arc::new(
         FSMatcher::new(&config.mock_dir, args.format.into())

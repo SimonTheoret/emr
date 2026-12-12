@@ -1,7 +1,6 @@
 use clap::Parser;
 use std::{fmt::Display, path::PathBuf};
-use tracing::{info, level_filters::LevelFilter};
-use tracing_subscriber::EnvFilter;
+use tracing::info;
 
 mod cli;
 mod ir;
@@ -10,7 +9,7 @@ mod record;
 mod replay;
 mod serve;
 mod storage;
-mod tracing;
+mod telemetry;
 use crate::{
     cli::{
         AppMode::{Record, Replay},
@@ -19,7 +18,7 @@ use crate::{
     ir::UrlIR,
     record::record,
     replay::replay,
-    tracing::init_tracing,
+    telemetry::init_tracing,
 };
 
 #[derive(Debug, Default, Clone, Copy)]

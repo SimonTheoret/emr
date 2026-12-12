@@ -10,7 +10,7 @@ use crate::ir::{Id, RequestError::BodyTooBig};
 
 use super::{HeadersIR, MethodIR, UriIR, VersionIR};
 
-const ERM_HEADER_NAME: &str = "x-erm-id";
+pub const ERM_HEADER_NAME: &str = "x-erm-id";
 
 #[derive(Debug)]
 pub struct ERMRequest {

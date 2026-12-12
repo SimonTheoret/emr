@@ -19,7 +19,7 @@ mod url;
 mod version;
 
 pub use body_stream::{BodyStreamWithAcc, BodyStreamWithDelayIR};
-pub use erm_request::{ERMRequest, RequestError};
+pub use erm_request::{ERM_HEADER_NAME, ERMRequest, RequestError};
 pub use erm_request_parts::ERMRequestParts;
 pub use erm_response::{ERMResponseWithAcc, ERMResponseWithDelay};
 pub use erm_response_parts::ERMResponseParts;

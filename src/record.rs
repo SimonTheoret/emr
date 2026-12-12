@@ -2,7 +2,7 @@ use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, instrument};
+use tracing::{Instrument, error, instrument};
 
 use axum::{
     extract::{Request, State},
@@ -42,7 +42,7 @@ impl IntoResponse for RecordError {
     }
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn record(args: Args, config: Config) {
     let client = ClientBuilder::new()
         .use_rustls_tls()
@@ -92,7 +92,7 @@ async fn forward_request(
         .await?)
 }
 
-#[instrument(skip(app_state, req))]
+#[instrument(skip_all)]
 async fn record_request(
     State(app_state): State<RecordingState>,
     req: Request,
@@ -114,28 +114,27 @@ async fn record_request(
     .await?;
     let delay = Instant::now() - start;
     let (tx, rx) = channel::<FinalResponse>();
-    spawn(async move {
+    let save_exchange = async move {
         let cancel = app_state.cancel.clone();
         let req = erm_req;
         let rep_r = rx.await;
         match rep_r {
             Ok(rep) => {
-                let ex = Exchange::new((req, delay).into(), rep, id.clone());
+                let ex = Exchange::new((req, delay).into(), rep, id);
                 if let Err(e) = storage.save(ex) {
-                    error!("Error with exchange when saving {:#?}: {}", id.clone(), e);
+                    error!("Error with exchange when saving: {e}");
                     cancel.cancel();
                     panic!("{:?}", e);
-                } else {
-                    info!("Written exchange to disk with id: {:#?}", id.clone())
                 }
             }
             Err(e) => {
-                error!("Error with exchange {:#?}: {}", id.clone(), e);
+                error!("Error with exchange: {e}");
                 cancel.cancel();
                 panic!("{:?}", e);
             }
         }
-    });
+    };
+    spawn(save_exchange.in_current_span());
 
     let url: UrlIR = rep.url().clone().into();
     let version: VersionIR = rep.version().into();
