@@ -2,7 +2,8 @@
 /.direnv
 /.envrc
 **/*.drawio.bkp
-**/*.ron
+mocks/*.ron
+mocks/*.json
 !src/ir/fixtures/v0/*.ron
 **/*.drawio.dtmp
 /result

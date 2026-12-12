@@ -15,6 +15,8 @@ pub enum AppMode {
 pub enum FormatArg {
     #[default]
     Ron,
+    #[cfg(feature = "json")]
+    Json,
 }
 
 #[derive(Debug, Parser)]

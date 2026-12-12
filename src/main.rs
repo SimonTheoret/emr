@@ -23,12 +23,16 @@ use crate::{
 pub enum Format {
     #[default]
     Ron,
+    #[cfg(feature = "json")]
+    Json,
 }
 
 impl Display for Format {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Format::Ron => "ron".fmt(f),
+            #[cfg(feature = "json")]
+            Format::Json => "json".fmt(f),
         }
     }
 }
@@ -37,6 +41,8 @@ impl From<FormatArg> for Format {
     fn from(value: FormatArg) -> Self {
         match value {
             FormatArg::Ron => Format::Ron,
+            #[cfg(feature = "json")]
+            FormatArg::Json => Format::Json,
         }
     }
 }
@@ -56,7 +62,6 @@ async fn main() {
         destination: args.destination.clone(),
         mock_dir: args.mock_dir.clone(),
     };
-    // let token = tokio_util::sync::CancellationToken::new();
 
     match args.mode {
         Replaying => replay(args, config).await,

@@ -2,6 +2,9 @@ use ron::{de, ser::to_string_pretty};
 use std::{ffi::OsString, io, path::PathBuf};
 use tracing::{Level, instrument};
 
+#[cfg(feature = "json")]
+use serde_json::{from_slice, to_string_pretty as json_pretty_string};
+
 use crate::Format;
 use crate::ir::{Exchange, Id};
 use std::error::Error;
@@ -67,6 +70,8 @@ fn serialize(ex: Exchange, format: Format) -> Result<String, SerializationError>
     match format {
         Format::Ron => to_string_pretty(&ex, ron::ser::PrettyConfig::default())
             .map_err(|err| SerializationError(Box::new(err))),
+        #[cfg(feature = "json")]
+        Format::Json => json_pretty_string(&ex).map_err(|err| SerializationError(Box::new(err))),
     }
 }
 
@@ -81,6 +86,8 @@ impl std::fmt::Display for DeserializationError {
 fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationError> {
     match format {
         Format::Ron => de::from_bytes(data).map_err(|err| DeserializationError(Box::new(err))),
+        #[cfg(feature = "json")]
+        Format::Json => from_slice(data).map_err(|err| DeserializationError(Box::new(err))),
     }
 }
 
