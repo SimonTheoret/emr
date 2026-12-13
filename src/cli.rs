@@ -21,7 +21,8 @@ pub enum FormatArg {
 
 impl std::fmt::Display for FormatArg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self)
+        let repr = format!("{:?}", self).to_lowercase();
+        f.write_str(&repr)
     }
 }
 
@@ -33,14 +34,15 @@ pub enum TracingOutputStyleArgs {
 }
 impl std::fmt::Display for TracingOutputStyleArgs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self)
+        let repr = format!("{:?}", self).to_lowercase();
+        f.write_str(&repr)
     }
 }
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Record and replay proxy", long_about = None)]
 pub struct Args {
-    #[arg( short='D', value_parser = parse_destination)]
+    #[arg( short='D', long, value_parser = parse_destination)]
     pub destination: UrlIR,
     #[arg(short = 'd', long, default_value = "mocks")]
     pub mock_dir: PathBuf,
