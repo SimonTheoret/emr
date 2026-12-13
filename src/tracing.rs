@@ -19,13 +19,15 @@ impl From<TracingOutputStyleArgs> for TracingOutputStyle {
 }
 
 fn init_tracing_pretty() {
-    let format = fmt::format().with_source_location(false).pretty();
+    // `pretty()` re-enables file and line display, so disable them afterwards.
+    let format = fmt::format().pretty().with_source_location(false);
     tracing_subscriber::fmt()
         .event_format(format)
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
         .with_env_filter(
             EnvFilter::builder()
                 .with_default_directive(LevelFilter::INFO.into())
+                .with_env_var("ERM_LOG")
                 .from_env_lossy(),
         )
         .init();
