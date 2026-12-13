@@ -8,12 +8,15 @@ use http::StatusCode;
 use tokio::signal;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, Span, info, info_span};
+use uuid::Uuid;
 
 use crate::ir::ERM_HEADER_NAME;
 
 /// Root span for every HTTP exchange. It covers the handler, the streamed
-/// response body and the tasks/threads that inherit it, so filtering on `id`
-/// follows one exchange end to end.
+/// response body and the tasks/threads that inherit it. `id` is the
+/// client-supplied `x-erm-id` and can repeat across requests; `request_id` is a
+/// fresh UUIDv7 per incoming request, so filtering on it follows exactly one
+/// exchange end to end.
 fn request_span(req: &Request) -> Span {
     let id = req
         .headers()
@@ -21,7 +24,8 @@ fn request_span(req: &Request) -> Span {
         .map(|value| String::from_utf8_lossy(value.as_bytes()));
     info_span!(
         "request",
-        id = id.as_deref(),
+        "trace-id" = %Uuid::now_v7(),
+        "x-erm-id" = id.as_deref(),
         method = %req.method(),
         uri = %req.uri(),
     )
