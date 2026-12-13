@@ -7,7 +7,7 @@ use axum::{
 use http::StatusCode;
 use tokio::signal;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, Span, info, info_span};
+use tracing::{Level, Span, field::Empty, field::debug, info, info_span};
 use uuid::Uuid;
 
 use crate::ir::ERM_HEADER_NAME;
@@ -22,13 +22,23 @@ fn request_span(req: &Request) -> Span {
         .headers()
         .get(ERM_HEADER_NAME)
         .map(|value| String::from_utf8_lossy(value.as_bytes()));
-    info_span!(
+
+    let span = info_span!(
         "request",
         "trace-id" = %Uuid::now_v7(),
         "x-erm-id" = id.as_deref(),
-        method = %req.method(),
-        uri = %req.uri(),
-    )
+        method = Empty,
+        uri = Empty,
+        version = Empty,
+        headers = Empty,
+    );
+    if tracing::enabled!(Level::DEBUG) {
+        span.record("method", debug(req.method()));
+        span.record("uri", debug(req.uri()));
+        span.record("version", debug(req.version()));
+        span.record("headers", debug(req.headers()));
+    }
+    span
 }
 
 async fn shutdown_signal() {

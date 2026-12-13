@@ -57,8 +57,8 @@ struct Config {
 
 #[tokio::main]
 async fn main() {
-    init_tracing();
     let args = Args::parse();
+    init_tracing(args.style.into());
     info!("Tracing subscriber initialized");
     let config = Config {
         destination: args.destination.clone(),

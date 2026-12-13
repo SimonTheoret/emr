@@ -19,6 +19,13 @@ pub enum FormatArg {
     Json,
 }
 
+#[derive(Debug, Clone, ValueEnum, Default, Copy)]
+pub enum TracingOutputStyleArgs {
+    #[default]
+    Pretty,
+    Compact,
+}
+
 #[derive(Debug, Parser)]
 #[command(version, about = "Record and replay proxy", long_about = None)]
 pub struct Args {
@@ -32,6 +39,8 @@ pub struct Args {
     pub mode: AppMode,
     #[arg(short, long, default_value = "ron")]
     pub format: FormatArg,
+    #[arg(short, long, default_value = "pretty")]
+    pub style: TracingOutputStyleArgs,
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.
