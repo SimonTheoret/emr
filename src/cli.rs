@@ -52,7 +52,7 @@ pub struct Args {
     pub format: FormatArg,
     #[arg(short, long, default_value_t = TracingOutputStyleArgs::Pretty)]
     pub style: TracingOutputStyleArgs,
-    #[arg(short, long, default_value_t = false)]
+    #[arg(long, default_value_t = false)]
     pub debug: bool,
 }
 
