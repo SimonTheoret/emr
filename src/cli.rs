@@ -19,11 +19,22 @@ pub enum FormatArg {
     Json,
 }
 
+impl std::fmt::Display for FormatArg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self)
+    }
+}
+
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
 pub enum TracingOutputStyleArgs {
     #[default]
     Pretty,
     Compact,
+}
+impl std::fmt::Display for TracingOutputStyleArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self)
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -33,13 +44,13 @@ pub struct Args {
     pub destination: UrlIR,
     #[arg(short = 'd', long, default_value = "mocks")]
     pub mock_dir: PathBuf,
-    #[arg(short, long, default_value = "4321")]
+    #[arg(short, long, default_value_t = 4321u16)]
     pub port: u16,
     #[arg(short, long)]
     pub mode: AppMode,
-    #[arg(short, long, default_value = "ron")]
+    #[arg(short, long, default_value_t = FormatArg::Ron)]
     pub format: FormatArg,
-    #[arg(short, long, default_value = "pretty")]
+    #[arg(short, long, default_value_t = TracingOutputStyleArgs::Pretty)]
     pub style: TracingOutputStyleArgs,
     #[arg(short, long, default_value_t = false)]
     pub debug: bool,
