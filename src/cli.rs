@@ -41,6 +41,8 @@ pub struct Args {
     pub format: FormatArg,
     #[arg(short, long, default_value = "pretty")]
     pub style: TracingOutputStyleArgs,
+    #[arg(short, long, default_value_t = false)]
+    pub debug: bool,
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.
