@@ -32,9 +32,7 @@ impl From<HeadersIR> for HeaderMap {
         let mut map = Self::with_capacity(value.0.len());
 
         for (name, values) in value.0 {
-            let name_bytes: Bytes = name.into();
-            let name = HeaderName::from_bytes(&name_bytes)
-                .expect("could not convert convert HeaderName form bytes");
+            let name = HeaderName::from(name);
             for value in values {
                 let value = HeaderValue::from_bytes(&Bytes::from(value)).unwrap();
                 map.append(name.clone(), value);
@@ -57,7 +55,7 @@ mod tests {
         original.append("content-type", HeaderValue::from_static("text/plain"));
 
         let ir = HeadersIR::from(original.clone());
-        let set_cookie = &ir.0[&HeaderNameIR::from(Bytes::from_static(b"set-cookie"))];
+        let set_cookie = &ir.0[&HeaderNameIR::from(HeaderName::from_bytes(b"set-cookie").unwrap())];
         assert_eq!(set_cookie.len(), 2);
 
         let restored = HeaderMap::from(ir);

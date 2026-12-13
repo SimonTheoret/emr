@@ -1,6 +1,6 @@
+use ::tracing::info;
 use clap::Parser;
 use std::{fmt::Display, path::PathBuf};
-use tracing::info;
 
 mod cli;
 mod ir;
@@ -9,7 +9,7 @@ mod record;
 mod replay;
 mod serve;
 mod storage;
-mod telemetry;
+mod tracing;
 use crate::{
     cli::{
         AppMode::{Record, Replay},
@@ -18,7 +18,7 @@ use crate::{
     ir::UrlIR,
     record::record,
     replay::replay,
-    telemetry::init_tracing,
+    tracing::init_tracing,
 };
 
 #[derive(Debug, Default, Clone, Copy)]

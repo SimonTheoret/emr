@@ -1,71 +1,79 @@
-use bytes::Bytes;
-use http::HeaderName;
-use serde::{Deserialize, Serialize};
+use std::fmt;
 
-use super::TextOrBytes;
+use http::HeaderName;
+use serde::de::{self, Unexpected};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A lowercase representation of an HTTP header name.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(from = "TextOrBytes")]
-#[serde(into = "TextOrBytes")]
-pub struct HeaderNameIR(TextOrBytes);
+///
+/// RFC 9110 restricts field names to `token` characters, a subset of visible
+/// ASCII, so a header name is always valid UTF-8 and is stored as a `String`.
+/// Every constructor validates the name with [`HeaderName`], so converting back
+/// into an [`http::HeaderName`] cannot fail.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeaderNameIR(String);
 
 impl HeaderNameIR {
-    pub fn new(bytes: Bytes) -> Self {
-        Self(TextOrBytes::from(Bytes::copy_from_slice(
-            &bytes.to_ascii_lowercase(),
-        )))
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
-impl From<TextOrBytes> for HeaderNameIR {
-    fn from(value: TextOrBytes) -> Self {
-        match value {
-            TextOrBytes::Bytes(b) => Self::new(b),
-            TextOrBytes::Text(mut t) => {
-                t.make_ascii_lowercase();
-                Self(TextOrBytes::Text(t))
-            }
-        }
+impl fmt::Display for HeaderNameIR {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
-impl From<HeaderNameIR> for TextOrBytes {
-    fn from(val: HeaderNameIR) -> Self {
-        val.0
+impl AsRef<str> for HeaderNameIR {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 
 impl From<HeaderName> for HeaderNameIR {
     fn from(value: HeaderName) -> Self {
-        Self(TextOrBytes::from(Bytes::from_owner(value)))
+        // `HeaderName` is already validated and lowercase.
+        Self(value.as_str().to_lowercase())
     }
 }
 
-impl From<Bytes> for HeaderNameIR {
-    fn from(value: Bytes) -> Self {
-        Self::new(value)
-    }
-}
-
-impl From<HeaderNameIR> for Bytes {
+impl From<HeaderNameIR> for HeaderName {
     fn from(value: HeaderNameIR) -> Self {
-        match value.0 {
-            TextOrBytes::Bytes(b) => b,
-            TextOrBytes::Text(t) => Bytes::from_owner(t),
-        }
+        HeaderName::from_bytes(value.0.as_bytes())
+            .expect("HeaderNameIR only holds names validated by http::HeaderName")
     }
 }
 
-impl PartialEq<Vec<u8>> for HeaderNameIR {
-    fn eq(&self, other: &Vec<u8>) -> bool {
-        self.0.as_ref() == other
+impl Serialize for HeaderNameIR {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
     }
 }
 
-impl PartialEq<Bytes> for HeaderNameIR {
-    fn eq(&self, other: &Bytes) -> bool {
-        self.0.as_ref() == other
+impl<'de> Deserialize<'de> for HeaderNameIR {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        // `HeaderName::from_bytes` lowercases ASCII letters and rejects
+        // anything outside the RFC 9110 `token` grammar (including an empty
+        // name). That way, we gain the validation of the `http` crate.
+        HeaderName::from_bytes(name.as_bytes())
+            .map(Self::from)
+            .map_err(|_| {
+                de::Error::invalid_value(Unexpected::Str(&name), &"an RFC 9110 header field name")
+            })
+    }
+}
+
+impl PartialEq<str> for HeaderNameIR {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for HeaderNameIR {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
     }
 }
 
@@ -76,30 +84,16 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn header_name_strategy() -> impl Strategy<Value = HeaderNameIR> {
-        prop::collection::vec(0_u8..=127, 0..64)
-            .prop_map(Bytes::from)
-            .prop_map(HeaderNameIR::new)
+        "[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}"
+            .prop_map(|s| HeaderNameIR::from(HeaderName::from_bytes(s.as_bytes()).unwrap()))
     }
 
     #[test]
-    fn new_lowercases_ascii_letters() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-CuStOm-HeAdEr"));
+    fn lowercases_ascii_letters() {
+        let name =
+            HeaderNameIR::from(HeaderName::from_bytes("X-CuStOm-HeAdEr".as_bytes()).unwrap());
 
-        assert_eq!(name, Bytes::from_static(b"x-custom-header"));
-    }
-
-    #[test]
-    fn new_accepts_an_empty_name() {
-        let name = HeaderNameIR::new(Bytes::new());
-
-        assert_eq!(name, Bytes::new());
-    }
-
-    #[test]
-    fn new_leaves_non_ascii_bytes_unchanged() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-\x80\xff"));
-
-        assert_eq!(name, Bytes::from_static(b"x-\x80\xff"));
+        assert_eq!(name, "x-custom-header");
     }
 
     #[test]
@@ -108,68 +102,41 @@ pub(crate) mod tests {
 
         let name = HeaderNameIR::from(http_name);
 
-        assert_eq!(name, Bytes::from_static(b"x-custom"));
+        assert_eq!(name, "x-custom");
     }
 
     #[test]
-    fn converts_from_bytes_and_normalizes_case() {
-        let name = HeaderNameIR::from(Bytes::from_static(b"Content-TYPE"));
+    fn converts_into_http_header_name() {
+        let name = HeaderNameIR::from(HeaderName::from_bytes("X-Test".as_bytes()).unwrap());
 
-        assert_eq!(name, Bytes::from_static(b"content-type"));
+        let http_name = HeaderName::from(name);
+
+        assert_eq!(http_name, HeaderName::from_static("x-test"));
     }
 
     #[test]
-    fn converts_into_bytes_without_changing_content() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-Test"));
+    fn serializes_as_a_plain_string() {
+        let name = HeaderNameIR::from(HeaderName::from_bytes("X-Test".as_bytes()).unwrap());
 
-        let bytes = Bytes::from(name);
-
-        assert_eq!(bytes, Bytes::from_static(b"x-test"));
-    }
-
-    #[test]
-    fn compares_with_byte_vectors() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-Test"));
-
-        assert_eq!(name, b"x-test".to_vec());
-        assert_ne!(name, b"x-other".to_vec());
-    }
-
-    #[test]
-    fn compares_with_bytes() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-Test"));
-
-        assert_eq!(name, Bytes::from_static(b"x-test"));
-        assert_ne!(name, Bytes::from_static(b"x-other"));
-    }
-
-    #[test]
-    fn serialization_uses_the_normalized_text() {
-        let name = HeaderNameIR::new(Bytes::from_static(b"X-Test"));
-
-        let serialized = ron::to_string(&name).unwrap();
-        let repr: TextOrBytes = ron::from_str(&serialized).unwrap();
-
-        assert_eq!(repr, TextOrBytes::Text("x-test".to_owned()));
+        assert_eq!(ron::to_string(&name).unwrap(), r#""x-test""#);
     }
 
     #[test]
     fn deserialization_normalizes_ascii_case() {
-        for repr in [
-            TextOrBytes::Text("X-TEST".to_owned()),
-            TextOrBytes::Bytes(Bytes::from_static(b"X-TEST")),
-        ] {
-            let serialized = ron::to_string(&repr).unwrap();
+        let name: HeaderNameIR = ron::from_str(r#""X-TEST""#).unwrap();
 
-            let name: HeaderNameIR = ron::from_str(&serialized).unwrap();
+        assert_eq!(name, "x-test");
+    }
 
-            assert_eq!(name, Bytes::from_static(b"x-test"));
-        }
+    #[test]
+    fn deserialization_rejects_invalid_names() {
+        assert!(ron::from_str::<HeaderNameIR>(r#""""#).is_err());
+        assert!(ron::from_str::<HeaderNameIR>(r#""x test""#).is_err());
     }
 
     proptest! {
         #[test]
-        fn normalized_ascii_name_round_trips_through_ron(name in header_name_strategy()) {
+        fn name_round_trips_through_ron(name in header_name_strategy()) {
             let serialized = ron::to_string(&name).unwrap();
             let deserialized: HeaderNameIR = ron::from_str(&serialized).unwrap();
 

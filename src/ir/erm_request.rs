@@ -24,7 +24,7 @@ pub struct ERMRequest {
 
 #[derive(Debug, Error)]
 pub enum RequestError {
-    #[error("Error when converting the request body to bytes. Body too big: {}", 0)]
+    #[error("error when converting the request body to bytes. Body too big: {}", 0)]
     BodyTooBig(#[from] axum::Error),
     #[error("'x-erm-id' header is missing")]
     ErrorMissingHeader,
