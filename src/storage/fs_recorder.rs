@@ -1,4 +1,4 @@
-use super::{Recorder, StorageRecorderError, exchange_file_name};
+use super::{Recorder, Redactions, StorageRecorderError, exchange_file_name};
 use crate::{Format, ir::Exchange};
 use std::{
     fs::{create_dir_all, write},
@@ -15,14 +15,19 @@ pub struct FSRecorder {
 }
 
 impl FSRecorder {
-    pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageRecorderError> {
+    pub fn new<P: AsRef<Path>>(
+        dir: P,
+        format: Format,
+        redactions: Redactions,
+    ) -> Result<Self, StorageRecorderError> {
         let owned_dir = dir.as_ref().to_owned();
         create_dir_all(&dir)
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
         let (tx, rx) = channel::<(Exchange, Span)>();
 
         let tmp_dir = TempDir::new().map_err(StorageRecorderError::CreateTmpDirError)?;
-        let f = move |dir_ref: &Path, ex: Exchange| -> Result<(), StorageRecorderError> {
+        let f = move |dir_ref: &Path, mut ex: Exchange| -> Result<(), StorageRecorderError> {
+            redactions.apply(&mut ex);
             let id = ex.give_id().clone();
             let content = crate::storage::serialize(ex, format)?;
             let fname = exchange_file_name(id, format);
@@ -73,5 +78,42 @@ impl Recorder for FSRecorder {
         self.tx
             .send((exchange, Span::current()))
             .map_err(|err| StorageRecorderError::WriterClosed(Box::new(err)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::HeadersIR;
+    use http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn written_exchange_omits_ignored_headers() {
+        let dir = TempDir::new().unwrap();
+        let recorder = FSRecorder::new(
+            dir.path(),
+            Format::Ron,
+            Redactions::new(vec!["authorization".parse().unwrap()]),
+        )
+        .unwrap();
+        let mut request = HeaderMap::new();
+        request.append("authorization", HeaderValue::from_static("Bearer secret"));
+        request.append("accept", HeaderValue::from_static("*/*"));
+        let exchange =
+            Exchange::with_headers("abc", request.into(), HeadersIR::from(HeaderMap::new()));
+        let id = exchange.give_id().clone();
+
+        recorder.save(exchange).unwrap();
+        recorder.close();
+
+        let written = std::fs::read(dir.path().join(exchange_file_name(id, Format::Ron))).unwrap();
+        let headers = crate::storage::deserialize(&written, Format::Ron)
+            .unwrap()
+            .request
+            .parts
+            .headers;
+        assert!(!headers.0.contains_key(&"authorization".parse().unwrap()));
+        assert!(headers.0.contains_key(&"accept".parse().unwrap()));
+        assert!(!String::from_utf8_lossy(&written).contains("secret"));
     }
 }

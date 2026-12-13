@@ -11,9 +11,11 @@ use std::error::Error;
 use thiserror::Error;
 mod fs_matcher;
 mod fs_recorder;
+mod redaction;
 
 pub use fs_matcher::FSMatcher;
 pub use fs_recorder::FSRecorder;
+pub use redaction::Redactions;
 
 #[derive(Debug, Error)]
 pub enum StorageRecorderError {

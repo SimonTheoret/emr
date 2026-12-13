@@ -1,6 +1,6 @@
-use std::fmt;
+use std::{fmt, str::FromStr};
 
-use http::HeaderName;
+use http::{HeaderName, header::InvalidHeaderName};
 use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -38,6 +38,15 @@ impl From<HeaderName> for HeaderNameIR {
     }
 }
 
+/// Parses and lowercases a header name, rejecting anything outside the RFC 9110
+/// `token` grammar (including an empty name).
+impl FromStr for HeaderNameIR {
+    type Err = InvalidHeaderName;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        HeaderName::from_bytes(s.as_bytes()).map(Self::from)
+    }
+}
+
 impl From<HeaderNameIR> for HeaderName {
     fn from(value: HeaderNameIR) -> Self {
         HeaderName::from_bytes(value.0.as_bytes())
@@ -54,14 +63,9 @@ impl Serialize for HeaderNameIR {
 impl<'de> Deserialize<'de> for HeaderNameIR {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
-        // `HeaderName::from_bytes` lowercases ASCII letters and rejects
-        // anything outside the RFC 9110 `token` grammar (including an empty
-        // name). That way, we gain the validation of the `http` crate.
-        HeaderName::from_bytes(name.as_bytes())
-            .map(Self::from)
-            .map_err(|_| {
-                de::Error::invalid_value(Unexpected::Str(&name), &"an RFC 9110 header field name")
-            })
+        name.parse().map_err(|_| {
+            de::Error::invalid_value(Unexpected::Str(&name), &"an RFC 9110 header field name")
+        })
     }
 }
 

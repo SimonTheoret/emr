@@ -22,7 +22,7 @@ use crate::{
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
-    storage::{FSRecorder, Recorder},
+    storage::{FSRecorder, Recorder, Redactions},
 };
 
 #[derive(Debug, Error)]
@@ -50,9 +50,13 @@ pub async fn record(args: Args, config: Config) {
         .build()
         .expect("record client init error");
     let storage = Arc::new(
-        FSRecorder::new(&config.mock_dir, args.format.into())
-            .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
-            .expect("record storage init error"),
+        FSRecorder::new(
+            &config.mock_dir,
+            args.format.into(),
+            Redactions::new(args.ignore_headers),
+        )
+        .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
+        .expect("record storage init error"),
     );
     let state = RecordingState {
         client,

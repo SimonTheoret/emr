@@ -3,7 +3,7 @@ use eyre::{Result, bail};
 use std::path::PathBuf;
 use url::Url;
 
-use crate::ir::UrlIR;
+use crate::ir::{HeaderNameIR, UrlIR};
 
 #[derive(Debug, Clone, ValueEnum, Copy)]
 pub enum AppMode {
@@ -56,6 +56,15 @@ pub struct Args {
     pub style: TracingOutputStyleArgs,
     #[arg(long, default_value_t = false)]
     pub debug: bool,
+    /// Header to leave out of recorded request and response files (e.g. an API key). It is still
+    /// forwarded upstream. Case-insensitive; repeat the flag or separate names with commas.
+    #[arg(
+        short = 'i',
+        long = "ignore-header",
+        value_name = "NAME",
+        value_delimiter = ','
+    )]
+    pub ignore_headers: Vec<HeaderNameIR>,
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.
@@ -109,6 +118,44 @@ mod tests {
                 .as_str(),
             "https://example.test:8443/api/"
         );
+    }
+
+    #[test]
+    fn collects_ignored_headers_from_repeats_and_commas() {
+        let args = Args::try_parse_from([
+            "erm",
+            "-D",
+            "http://example.test",
+            "-m",
+            "record",
+            "--ignore-header",
+            "X-Api-Key",
+            "--ignore-header",
+            "authorization,cookie",
+        ])
+        .unwrap();
+
+        let names: Vec<_> = args
+            .ignore_headers
+            .iter()
+            .map(HeaderNameIR::as_str)
+            .collect();
+        assert_eq!(names, ["x-api-key", "authorization", "cookie"]);
+    }
+
+    #[test]
+    fn rejects_invalid_ignored_header_names() {
+        let result = Args::try_parse_from([
+            "erm",
+            "-D",
+            "http://example.test",
+            "-m",
+            "record",
+            "--ignore-header",
+            "x api key",
+        ]);
+
+        assert!(result.is_err());
     }
 
     #[test]
