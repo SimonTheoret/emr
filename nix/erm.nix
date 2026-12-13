@@ -28,12 +28,9 @@ let
       pkgs.lib.optionalString (features != [ ]) ("--features " + (pkgs.lib.strings.join "," features))
       + pkgs.lib.optionalString noDefaultFeature " --no-default-features";
   };
-  staticArgs = {
-    CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
-  };
 
   # Only the artifact selected below is evaluated and built.
-  cargoArtifacts = craneLib.buildDepsOnly commonArgs // pkgs.lib.optionalAttrs static staticArgs;
+  cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 in
 {
   erm = craneLib.buildPackage (
