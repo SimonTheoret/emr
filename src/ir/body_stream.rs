@@ -15,7 +15,7 @@ use tokio::{
     time::sleep,
 };
 
-use crate::ir::{FinalResponse, TimedFrame};
+use super::{FinalResponse, TextOrBytes, TimedFrame};
 
 pub struct BodyStreamWithAcc<S> {
     pub stream: Pin<Box<S>>,
@@ -45,7 +45,7 @@ impl<S: Stream<Item = Result<Bytes, reqwest::Error>>> Stream for BodyStreamWithA
                 Ok(b) => {
                     let now = Instant::now();
                     let tf = TimedFrame {
-                        content: b.clone(),
+                        content: TextOrBytes::from(b.clone()),
                         tslf: now - this.last_frame.unwrap_or(now),
                     };
                     this.acc.body.push(tf);

@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use bytes::Bytes;
+use super::TextOrBytes;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TimedFrame {
     /// The content of the frame.
-    pub content: Bytes,
+    pub content: TextOrBytes,
     /// Time since the last frame.
     pub tslf: Duration,
 }

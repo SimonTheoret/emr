@@ -1,14 +1,13 @@
-use bytes::Bytes;
 use std::time::Duration;
 
-use crate::ir::ERMRequest;
+use super::{ERMRequest, TextOrBytes};
 
 use super::ERMRequestParts;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FinalRequest {
     pub parts: ERMRequestParts,
-    pub body: Bytes,
+    pub body: TextOrBytes,
     pub delay: Duration,
 }
 
@@ -23,7 +22,7 @@ impl From<(ERMRequest, Duration)> for FinalRequest {
         };
         Self {
             parts,
-            body: value.body,
+            body: TextOrBytes::from(value.body),
             delay: dur,
         }
     }
