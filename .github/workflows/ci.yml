@@ -179,18 +179,18 @@ jobs:
     steps:
       - *checkout
       - *install-nix
-      - &package-cache
-        name: Restore and save Nix store
-        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        with:
-          primary-key: nix-${{ matrix.package }}-${{ matrix.system }}-${{ hashFiles('**/*.nix', '**/flake.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
-          restore-prefixes-first-match: nix-${{ matrix.package }}-${{ matrix.system }}-
-          gc-max-store-size-linux: 1G
-          purge: true
-          purge-prefixes: nix-${{ matrix.package }}-${{ matrix.system }}-
-          purge-created: 3600
-          purge-last-accessed: P1DT12H
-          purge-primary-key: never
+      # - &package-cache
+      #   name: Restore and save Nix store
+      #   uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      #   with:
+      #     primary-key: nix-${{ matrix.package }}-${{ matrix.system }}-${{ hashFiles('**/*.nix', '**/flake.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
+      #     restore-prefixes-first-match: nix-${{ matrix.package }}-${{ matrix.system }}-
+      #     gc-max-store-size-linux: 1G
+      #     purge: true
+      #     purge-prefixes: nix-${{ matrix.package }}-${{ matrix.system }}-
+      #     purge-created: 3600
+      #     purge-last-accessed: P1DT12H
+      #     purge-primary-key: never
       - run: nix build --out-link result --print-build-logs .#packages.${{ matrix.system }}.${{ matrix.package }}
 
   # integration:
