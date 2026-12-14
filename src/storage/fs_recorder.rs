@@ -84,7 +84,7 @@ impl Recorder for FSRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::HeadersIR;
+    use crate::{ir::HeadersIR, storage::QueryRule};
     use http::{HeaderMap, HeaderValue};
 
     #[test]
@@ -93,7 +93,7 @@ mod tests {
         let recorder = FSRecorder::new(
             dir.path(),
             Format::Ron,
-            Redactions::new(vec!["authorization".parse().unwrap()], vec![]).unwrap(),
+            Redactions::new(vec!["authorization".parse().unwrap()], vec![], vec![]).unwrap(),
         )
         .unwrap();
         let mut request = HeaderMap::new();
@@ -114,6 +114,47 @@ mod tests {
             .headers;
         assert!(!headers.0.contains_key(&"authorization".parse().unwrap()));
         assert!(headers.0.contains_key(&"accept".parse().unwrap()));
+        assert!(!String::from_utf8_lossy(&written).contains("secret"));
+    }
+
+    #[test]
+    fn written_exchange_omits_redacted_query_params() {
+        let dir = TempDir::new().unwrap();
+        let recorder = FSRecorder::new(
+            dir.path(),
+            Format::Ron,
+            Redactions::new(
+                vec![],
+                vec![],
+                vec![
+                    QueryRule::ignore_name("api_key").unwrap(),
+                    QueryRule::replace_name("token=REDACTED").unwrap(),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut exchange =
+            Exchange::with_headers("abc", HeaderMap::new().into(), HeaderMap::new().into());
+        exchange.request.parts.uri = "/path?api_key=secret1&token=secret2&q=1".parse().unwrap();
+        exchange.response.parts.url = "http://upstream.test/path?api_key=secret1&token=secret2&q=1"
+            .parse()
+            .unwrap();
+        let id = exchange.give_id().clone();
+
+        recorder.save(exchange).unwrap();
+        recorder.close();
+
+        let written = std::fs::read(dir.path().join(exchange_file_name(id, Format::Ron))).unwrap();
+        let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();
+        assert_eq!(
+            exchange.request.parts.uri.to_string(),
+            "/path?token=REDACTED&q=1"
+        );
+        assert_eq!(
+            exchange.response.parts.url.as_str(),
+            "http://upstream.test/path?token=REDACTED&q=1"
+        );
         assert!(!String::from_utf8_lossy(&written).contains("secret"));
     }
 }

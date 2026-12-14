@@ -53,6 +53,6 @@ async fn main() {
 
     match mode {
         Mode::Replay => replay(common).await,
-        Mode::Record(args) => record(common, args).await,
+        Mode::Record(args) => record(common, *args).await,
     };
 }

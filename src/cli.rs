@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::{
     ir::{HeaderNameIR, UrlIR},
-    storage::HeaderNamePattern,
+    storage::{HeaderNamePattern, QueryRule, RedactionError, Redactions},
 };
 
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
@@ -63,7 +63,7 @@ pub struct CommonArgs {
 #[derive(Debug, Subcommand)]
 pub enum Mode {
     /// Forward requests to the destination and record each exchange.
-    Record(RecordArgs),
+    Record(Box<RecordArgs>),
     /// Answer requests from the recorded exchanges.
     Replay,
 }
@@ -76,7 +76,8 @@ pub struct RecordArgs {
     pub redaction: RedactionArgs,
 }
 
-/// What to leave out of the recorded files. Requests are still forwarded upstream unchanged.
+/// What to leave out of, or mask in, the recorded files. Requests are still forwarded upstream
+/// unchanged.
 #[derive(Debug, clap::Args)]
 #[command(next_help_heading = "Redaction")]
 pub struct RedactionArgs {
@@ -93,6 +94,54 @@ pub struct RedactionArgs {
     /// and unanchored.
     #[arg(long = "ignore-header-regex", value_name = "REGEX")]
     pub header_patterns: Vec<HeaderNamePattern>,
+    /// Query parameter to leave out of the recorded URLs (e.g. an API key).
+    /// Matched against the decoded name, case-sensitively.
+    #[arg(
+        long = "ignore-query",
+        value_name = "NAME",
+        value_delimiter = ',',
+        value_parser = QueryRule::ignore_name
+    )]
+    pub query_names: Vec<QueryRule>,
+    /// Regex: leave out every query parameter whose decoded name it matches.
+    /// Case-sensitive (start it with `(?i)` to ignore case) and unanchored.
+    #[arg(
+        long = "ignore-query-regex",
+        value_name = "REGEX",
+        value_parser = QueryRule::ignore_pattern
+    )]
+    pub query_patterns: Vec<QueryRule>,
+    /// Record query parameter NAME with VALUE in place of its real value.
+    /// Leaving a parameter out wins over replacing it.
+    #[arg(
+        long = "replace-query",
+        value_name = "NAME=VALUE",
+        value_parser = QueryRule::replace_name
+    )]
+    pub query_name_replacements: Vec<QueryRule>,
+    /// Like --replace-query, for every parameter whose name REGEX matches.
+    /// The first '=' ends the regex; --replace-query wins over it.
+    #[arg(
+        long = "replace-query-regex",
+        value_name = "REGEX=VALUE",
+        value_parser = QueryRule::replace_pattern
+    )]
+    pub query_pattern_replacements: Vec<QueryRule>,
+}
+
+impl RedactionArgs {
+    pub fn into_redactions(self) -> Result<Redactions, RedactionError> {
+        // When several replacements select one parameter, the first wins, so
+        // exact names go before regexes.
+        let query_rules = self
+            .query_names
+            .into_iter()
+            .chain(self.query_patterns)
+            .chain(self.query_name_replacements)
+            .chain(self.query_pattern_replacements)
+            .collect();
+        Redactions::new(self.header_names, self.header_patterns, query_rules)
+    }
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.
@@ -122,7 +171,6 @@ fn parse_destination(value: &str) -> Result<UrlIR> {
 mod tests {
     use super::*;
     use crate::ir::HeaderNameError;
-    use crate::storage::RedactionError;
     use clap::{
         CommandFactory,
         error::{ContextKind, ContextValue, ErrorKind},
@@ -155,7 +203,7 @@ mod tests {
             .into_iter()
             .chain(extra);
         match Args::try_parse_from(argv)?.mode {
-            Mode::Record(args) => Ok(args),
+            Mode::Record(args) => Ok(*args),
             Mode::Replay => panic!("parsed `record` as replay"),
         }
     }
@@ -231,11 +279,59 @@ mod tests {
     }
 
     #[test]
+    fn collects_query_redactions_from_every_flag() {
+        let args = record_args([
+            "--ignore-query",
+            "api_key,token",
+            "--ignore-query-regex",
+            "secret,s",
+            "--replace-query",
+            "key=REDACTED,x",
+            "--replace-query-regex",
+            "(?i)sig=a=b",
+        ])
+        .unwrap();
+
+        let redaction = args.redaction;
+        assert_eq!(redaction.query_names.len(), 2);
+        assert_eq!(redaction.query_patterns.len(), 1);
+        assert_eq!(redaction.query_name_replacements.len(), 1);
+        assert_eq!(redaction.query_pattern_replacements.len(), 1);
+        redaction.into_redactions().unwrap();
+    }
+
+    #[test]
+    fn rejects_query_replacements_without_a_value() {
+        for flag in ["--replace-query", "--replace-query-regex"] {
+            let error = record_args([flag, "api_key"]).unwrap_err();
+            let arg = format!(
+                "{flag} <{}=VALUE>",
+                if flag.ends_with("regex") {
+                    "REGEX"
+                } else {
+                    "NAME"
+                }
+            );
+            assert_rejected_by::<RedactionError>(error, &arg, "api_key");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_query_regexes() {
+        let error = record_args(["--ignore-query-regex", "("]).unwrap_err();
+        assert_rejected_by::<RedactionError>(error, "--ignore-query-regex <REGEX>", "(");
+    }
+
+    #[test]
     fn replay_rejects_record_only_options() {
         for extra in [
             ["--ignore-header", "x-api-key"],
             ["-i", "x-api-key"],
             ["--ignore-header-regex", "key"],
+            ["--ignore-query", "api_key"],
+            ["--ignore-query-regex", "key"],
+            ["--replace-query", "api_key=x"],
+            ["--replace-query-regex", "key=x"],
             ["--destination", "http://example.test"],
         ] {
             let error =

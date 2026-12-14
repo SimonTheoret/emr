@@ -21,7 +21,7 @@ use crate::{
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
-    storage::{FSRecorder, Recorder, Redactions},
+    storage::{FSRecorder, Recorder},
 };
 
 #[derive(Debug, Error)]
@@ -48,8 +48,7 @@ pub async fn record(common: CommonArgs, args: RecordArgs) {
         .user_agent("erm")
         .build()
         .expect("record client init error");
-    let redaction = Redactions::new(args.redaction.header_names, args.redaction.header_patterns)
-        .expect("invalid header redaction");
+    let redaction = args.redaction.into_redactions().expect("invalid redaction");
     let storage = Arc::new(
         FSRecorder::new(&common.mock_dir, common.format.into(), redaction)
             .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
