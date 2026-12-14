@@ -21,8 +21,10 @@ replay/matching exists as a library function but is not called from the request 
 - `cargo fmt --check` — check formatting (`rustfmt.toml` sets `reorder_imports = true`; stable
   rustfmt will warn about `format_code_in_doc_comments` being unstable — that warning is expected
   and the command still succeeds).
-- `cargo run -- -d <destination-url>` — start the proxy. `-d/--destination` is required;
-  `-m/--mock-dir` defaults to `mocks` (created if missing) and `-p` (port) defaults to `4321`.
+- `cargo run -- record -D <destination-url>` / `cargo run -- replay` — start the proxy. The mode
+  is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
+  `--ignore-header-regex`) exist only under `record`. Shared flags are global (before or after the
+  mode): `-d/--mock-dir` defaults to `mocks` (created if missing), `-p` (port) to `4321`.
 - `nix develop` (or `direnv allow`, since `.envrc` is `use flake`) for the dev shell, which
   includes `cargo-nextest`, `cargo-insta`, `cargo-expand`, and `gdb`. It sets
   `RUSTC_WRAPPER=sccache`, so compiled crates are cached in `~/.cache/sccache` across checkouts and
