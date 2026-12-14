@@ -23,7 +23,8 @@ replay/matching exists as a library function but is not called from the request 
   and the command still succeeds).
 - `cargo run -- record -D <destination-url>` / `cargo run -- replay` — start the proxy. The mode
   is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
-  `--ignore-header-regex`) exist only under `record`. Shared flags are global (before or after the
+  `--ignore-header-regex`, `--ignore-query[-regex]`, `--replace-query[-regex]`) exist only under
+  `record`. Shared flags are global (before or after the
   mode): `-d/--mock-dir` defaults to `mocks` (created if missing), `-p` (port) to `4321`.
 - `nix develop` (or `direnv allow`, since `.envrc` is `use flake`) for the dev shell, which
   includes `cargo-nextest`, `cargo-insta`, `cargo-expand`, and `gdb`. It sets
@@ -68,6 +69,15 @@ Key modules:
   finds a recorded `Mock::Request` carrying the same header value, then returns the
   `Mock::Response` with that request's id. Not yet wired into `handle_request`.
 - `src/cli.rs` — `clap`-derived `Args`.
+- `src/storage/redaction/` — `Redactions`, which `FSRecorder` applies to each exchange just before
+  writing it (forwarding is untouched). One file per part of the exchange: `header.rs` drops
+  headers (refusing any rule that would drop `x-erm-id`), `query.rs` drops or replaces query
+  parameters in both `request.parts.uri` and `response.parts.url`, and `body.rs` is a placeholder
+  with no rules yet. `mod.rs` holds the shared `RedactionError`.
+
+## Conventions
+
+- CLI argument doc comments become the `--help` text: keep each to two lines at most.
 
 ## Gotchas
 
