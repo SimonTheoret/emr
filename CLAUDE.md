@@ -23,7 +23,7 @@ replay/matching exists as a library function but is not called from the request 
   and the command still succeeds).
 - `cargo run -- record -D <destination-url>` / `cargo run -- replay` — start the proxy. The mode
   is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
-  `--ignore-header-regex`, `--ignore-query[-regex]`, `--replace-query[-regex]`) exist only under
+  `-I/--ignore-header-regex`, `-q/-Q` `--ignore-query[-regex]`, `-r/-R` `--replace-query[-regex]`) exist only under
   `record`. Shared flags are global (before or after the
   mode): `-d/--mock-dir` defaults to `mocks` (created if missing), `-p` (port) to `4321`.
 - `nix develop` (or `direnv allow`, since `.envrc` is `use flake`) for the dev shell, which
@@ -77,7 +77,8 @@ Key modules:
 
 ## Conventions
 
-- CLI argument doc comments become the `--help` text: keep each to two lines at most.
+- CLI argument doc comments become the `--help` text: keep each to one short line (two at most).
+  Matching details (case sensitivity, precedence) belong in the code docs, not in `--help`.
 
 ## Gotchas
 

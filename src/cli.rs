@@ -48,23 +48,28 @@ pub struct Args {
 /// Options for every mode. Being global, they go before or after the mode.
 #[derive(Debug, clap::Args)]
 pub struct CommonArgs {
+    /// Directory of recorded exchanges.
     #[arg(short = 'd', long, default_value = "mocks", global = true)]
     pub mock_dir: PathBuf,
+    /// Port to listen on.
     #[arg(short, long, default_value_t = 4321u16, global = true)]
     pub port: u16,
+    /// File format of recorded exchanges.
     #[arg(short, long, default_value_t = FormatArg::Ron, global = true)]
     pub format: FormatArg,
+    /// Log output style.
     #[arg(short, long, default_value_t = TracingOutputStyleArgs::Pretty, global = true)]
     pub style: TracingOutputStyleArgs,
+    /// Log at debug level (logs URIs and headers unredacted).
     #[arg(long, default_value_t = false, global = true)]
     pub debug: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Mode {
-    /// Forward requests to the destination and record each exchange.
+    /// Proxy to the destination and record each exchange.
     Record(Box<RecordArgs>),
-    /// Answer requests from the recorded exchanges.
+    /// Serve the recorded exchanges.
     Replay,
 }
 
@@ -81,8 +86,7 @@ pub struct RecordArgs {
 #[derive(Debug, clap::Args)]
 #[command(next_help_heading = "Redaction")]
 pub struct RedactionArgs {
-    /// Header to leave out of recorded request and response files (e.g. an
-    /// API key).
+    /// Drop this header from recordings.
     #[arg(
         short = 'i',
         long = "ignore-header",
@@ -90,38 +94,37 @@ pub struct RedactionArgs {
         value_delimiter = ','
     )]
     pub header_names: Vec<HeaderNameIR>,
-    /// Regex: leave out every header whose name it matches. Case-insensitive
-    /// and unanchored.
-    #[arg(long = "ignore-header-regex", value_name = "REGEX")]
+    /// Drop headers whose name matches (case-insensitive).
+    #[arg(short = 'I', long = "ignore-header-regex", value_name = "REGEX")]
     pub header_patterns: Vec<HeaderNamePattern>,
-    /// Query parameter to leave out of the recorded URLs (e.g. an API key).
-    /// Matched against the decoded name, case-sensitively.
+    /// Drop this query parameter from recordings.
     #[arg(
+        short = 'q',
         long = "ignore-query",
         value_name = "NAME",
         value_delimiter = ',',
         value_parser = QueryRule::ignore_name
     )]
     pub query_names: Vec<QueryRule>,
-    /// Regex: leave out every query parameter whose decoded name it matches.
-    /// Case-sensitive (start it with `(?i)` to ignore case) and unanchored.
+    /// Drop query parameters whose name matches (case-sensitive).
     #[arg(
+        short = 'Q',
         long = "ignore-query-regex",
         value_name = "REGEX",
         value_parser = QueryRule::ignore_pattern
     )]
     pub query_patterns: Vec<QueryRule>,
-    /// Record query parameter NAME with VALUE in place of its real value.
-    /// Leaving a parameter out wins over replacing it.
+    /// Record this query parameter's value as VALUE.
     #[arg(
+        short = 'r',
         long = "replace-query",
         value_name = "NAME=VALUE",
         value_parser = QueryRule::replace_name
     )]
     pub query_name_replacements: Vec<QueryRule>,
-    /// Like --replace-query, for every parameter whose name REGEX matches.
-    /// The first '=' ends the regex; --replace-query wins over it.
+    /// Record matching query parameters' values as VALUE.
     #[arg(
+        short = 'R',
         long = "replace-query-regex",
         value_name = "REGEX=VALUE",
         value_parser = QueryRule::replace_pattern
@@ -261,13 +264,8 @@ mod tests {
 
     #[test]
     fn collects_ignored_header_regexes_without_splitting_on_commas() {
-        let args = record_args([
-            "--ignore-header-regex",
-            "^x-[a-z]{1,3}-key$",
-            "--ignore-header-regex",
-            "token",
-        ])
-        .unwrap();
+        let args =
+            record_args(["--ignore-header-regex", "^x-[a-z]{1,3}-key$", "-I", "token"]).unwrap();
 
         assert_eq!(args.redaction.header_patterns.len(), 2);
     }
@@ -301,6 +299,17 @@ mod tests {
     }
 
     #[test]
+    fn query_flags_have_short_forms() {
+        let args = record_args(["-q", "a,b", "-Q", "c", "-r", "d=x", "-R", "e=y"]).unwrap();
+
+        let redaction = args.redaction;
+        assert_eq!(redaction.query_names.len(), 2);
+        assert_eq!(redaction.query_patterns.len(), 1);
+        assert_eq!(redaction.query_name_replacements.len(), 1);
+        assert_eq!(redaction.query_pattern_replacements.len(), 1);
+    }
+
+    #[test]
     fn rejects_query_replacements_without_a_value() {
         for flag in ["--replace-query", "--replace-query-regex"] {
             let error = record_args([flag, "api_key"]).unwrap_err();
@@ -328,10 +337,15 @@ mod tests {
             ["--ignore-header", "x-api-key"],
             ["-i", "x-api-key"],
             ["--ignore-header-regex", "key"],
+            ["-I", "key"],
             ["--ignore-query", "api_key"],
             ["--ignore-query-regex", "key"],
             ["--replace-query", "api_key=x"],
             ["--replace-query-regex", "key=x"],
+            ["-q", "api_key"],
+            ["-Q", "key"],
+            ["-r", "api_key=x"],
+            ["-R", "key=x"],
             ["--destination", "http://example.test"],
         ] {
             let error =
