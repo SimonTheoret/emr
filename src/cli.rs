@@ -122,6 +122,7 @@ fn parse_destination(value: &str) -> Result<UrlIR> {
 mod tests {
     use super::*;
     use crate::ir::HeaderNameError;
+    use crate::storage::RedactionError;
     use clap::{
         CommandFactory,
         error::{ContextKind, ContextValue, ErrorKind},
@@ -226,7 +227,7 @@ mod tests {
     #[test]
     fn rejects_invalid_ignored_header_regexes() {
         let error = record_args(["--ignore-header-regex", "("]).unwrap_err();
-        assert_rejected_by::<regex::Error>(error, "--ignore-header-regex <REGEX>", "(");
+        assert_rejected_by::<RedactionError>(error, "--ignore-header-regex <REGEX>", "(");
     }
 
     #[test]
