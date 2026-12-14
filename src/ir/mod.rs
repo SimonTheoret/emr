@@ -26,6 +26,8 @@ pub use erm_response_parts::ERMResponseParts;
 pub use exchange::Exchange;
 pub use final_request::FinalRequest;
 pub use final_response::FinalResponse;
+#[cfg(test)]
+pub use header_name::HeaderNameError;
 pub use header_name::HeaderNameIR;
 pub use header_value::HeaderValueIR;
 pub use headers::HeadersIR;

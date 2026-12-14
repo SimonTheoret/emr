@@ -3,6 +3,13 @@ use std::{fmt, str::FromStr};
 use http::{HeaderName, header::InvalidHeaderName};
 use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum HeaderNameError {
+    #[error("invalid header name. Underlying error: {0}")]
+    InvalidName(#[from] InvalidHeaderName),
+}
 
 /// A lowercase representation of an HTTP header name.
 ///
@@ -41,9 +48,11 @@ impl From<HeaderName> for HeaderNameIR {
 /// Parses and lowercases a header name, rejecting anything outside the RFC 9110
 /// `token` grammar (including an empty name).
 impl FromStr for HeaderNameIR {
-    type Err = InvalidHeaderName;
+    type Err = HeaderNameError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        HeaderName::from_bytes(s.as_bytes()).map(Self::from)
+        HeaderName::from_bytes(s.as_bytes())
+            .map(Self::from)
+            .map_err(|e| e.into())
     }
 }
 
