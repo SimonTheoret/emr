@@ -1,6 +1,6 @@
 use ::tracing::info;
 use clap::Parser;
-use std::{fmt::Display, path::PathBuf};
+use std::fmt::Display;
 
 mod cli;
 mod ir;
@@ -11,11 +11,7 @@ mod serve;
 mod storage;
 mod tracing;
 use crate::{
-    cli::{
-        AppMode::{Record, Replay},
-        Args, FormatArg,
-    },
-    ir::UrlIR,
+    cli::{Args, FormatArg, Mode},
     record::record,
     replay::replay,
     tracing::init_tracing,
@@ -49,24 +45,14 @@ impl From<FormatArg> for Format {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Config {
-    destination: UrlIR,
-    mock_dir: PathBuf,
-}
-
 #[tokio::main]
 async fn main() {
-    let args = Args::parse();
-    init_tracing(args.style.into(), args.debug);
+    let Args { mode, common } = Args::parse();
+    init_tracing(common.style.into(), common.debug);
     info!("Tracing subscriber initialized");
-    let config = Config {
-        destination: args.destination.clone(),
-        mock_dir: args.mock_dir.clone(),
-    };
 
-    match args.mode {
-        Replay => replay(args, config).await,
-        Record => record(args, config).await,
+    match mode {
+        Mode::Replay => replay(common).await,
+        Mode::Record(args) => record(common, args).await,
     };
 }

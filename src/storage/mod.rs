@@ -15,7 +15,7 @@ mod redaction;
 
 pub use fs_matcher::FSMatcher;
 pub use fs_recorder::FSRecorder;
-pub use redaction::Redactions;
+pub use redaction::{HeaderNamePattern, Redactions};
 
 #[derive(Debug, Error)]
 pub enum StorageRecorderError {

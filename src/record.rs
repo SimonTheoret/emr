@@ -14,8 +14,7 @@ use reqwest::{Client, ClientBuilder};
 use tokio::{sync::oneshot::channel, task::spawn};
 
 use crate::{
-    Config,
-    cli::Args,
+    cli::{CommonArgs, RecordArgs},
     ir::{
         self, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc, Exchange,
         FinalResponse, HeadersIR, RequestError, UrlIR, VersionIR,
@@ -43,28 +42,26 @@ impl IntoResponse for RecordError {
 }
 
 #[instrument(skip_all)]
-pub async fn record(args: Args, config: Config) {
+pub async fn record(common: CommonArgs, args: RecordArgs) {
     let client = ClientBuilder::new()
         .use_rustls_tls()
         .user_agent("erm")
         .build()
         .expect("record client init error");
+    let redaction = Redactions::new(args.redaction.header_names, args.redaction.header_patterns)
+        .expect("invalid header redaction");
     let storage = Arc::new(
-        FSRecorder::new(
-            &config.mock_dir,
-            args.format.into(),
-            Redactions::new(args.ignore_headers),
-        )
-        .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
-        .expect("record storage init error"),
+        FSRecorder::new(&common.mock_dir, common.format.into(), redaction)
+            .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
+            .expect("record storage init error"),
     );
     let state = RecordingState {
         client,
-        config,
+        destination: args.destination,
         storage,
         cancel: CancellationToken::new(),
     };
-    serve(args.port, state.clone(), record_request).await;
+    serve(common.port, state.clone(), record_request).await;
 
     if let Some(store) = Arc::into_inner(state.storage) {
         store.close()
@@ -74,7 +71,7 @@ pub async fn record(args: Args, config: Config) {
 #[derive(Clone)]
 struct RecordingState {
     client: Client,
-    config: Config,
+    destination: UrlIR,
     storage: Arc<FSRecorder>,
     cancel: CancellationToken,
 }
@@ -110,12 +107,7 @@ async fn record_request(
     let erm_req = ERMRequest::from_request(req).await?;
     let id = erm_req.id.clone();
     let start = Instant::now();
-    let rep = forward_request(
-        &erm_req,
-        app_state.client.clone(),
-        &app_state.config.destination,
-    )
-    .await?;
+    let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
     let delay = Instant::now() - start;
     let (tx, rx) = channel::<FinalResponse>();
     let save_exchange = async move {

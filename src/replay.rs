@@ -10,10 +10,8 @@ use axum::{
 };
 use eyre::eyre;
 
-use super::Config;
-
 use crate::{
-    cli::Args,
+    cli::CommonArgs,
     ir::{
         BodyStreamWithDelayIR, ERMRequest, ERMResponseParts, ERMResponseWithDelay, Id, RequestError,
     },
@@ -77,13 +75,13 @@ async fn replay_request(
 }
 
 #[instrument(skip_all)]
-pub async fn replay(args: Args, config: Config) {
+pub async fn replay(common: CommonArgs) {
     let storage = Arc::new(
-        FSMatcher::new(&config.mock_dir, args.format.into())
+        FSMatcher::new(&common.mock_dir, common.format.into())
             .map_err(|err| eyre!("Could not initialize the replaying matcher: {err}"))
             .expect("replay storage init error"),
     );
 
     let state = ReplayingState { storage };
-    serve(args.port, state.clone(), replay_request).await;
+    serve(common.port, state.clone(), replay_request).await;
 }

@@ -93,7 +93,7 @@ mod tests {
         let recorder = FSRecorder::new(
             dir.path(),
             Format::Ron,
-            Redactions::new(vec!["authorization".parse().unwrap()]),
+            Redactions::new(vec!["authorization".parse().unwrap()], vec![]).unwrap(),
         )
         .unwrap();
         let mut request = HeaderMap::new();

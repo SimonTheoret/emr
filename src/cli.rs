@@ -1,15 +1,12 @@
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use eyre::{Result, bail};
 use std::path::PathBuf;
 use url::Url;
 
-use crate::ir::{HeaderNameIR, UrlIR};
-
-#[derive(Debug, Clone, ValueEnum, Copy)]
-pub enum AppMode {
-    Record,
-    Replay,
-}
+use crate::{
+    ir::{HeaderNameIR, UrlIR},
+    storage::HeaderNamePattern,
+};
 
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
 pub enum FormatArg {
@@ -42,29 +39,60 @@ impl std::fmt::Display for TracingOutputStyleArgs {
 #[derive(Debug, Parser)]
 #[command(version, about = "Record and replay proxy", long_about = None)]
 pub struct Args {
-    #[arg( short='D', long, value_parser = parse_destination)]
-    pub destination: UrlIR,
-    #[arg(short = 'd', long, default_value = "mocks")]
+    #[command(subcommand)]
+    pub mode: Mode,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+/// Options for every mode. Being global, they go before or after the mode.
+#[derive(Debug, clap::Args)]
+pub struct CommonArgs {
+    #[arg(short = 'd', long, default_value = "mocks", global = true)]
     pub mock_dir: PathBuf,
-    #[arg(short, long, default_value_t = 4321u16)]
+    #[arg(short, long, default_value_t = 4321u16, global = true)]
     pub port: u16,
-    #[arg(short, long)]
-    pub mode: AppMode,
-    #[arg(short, long, default_value_t = FormatArg::Ron)]
+    #[arg(short, long, default_value_t = FormatArg::Ron, global = true)]
     pub format: FormatArg,
-    #[arg(short, long, default_value_t = TracingOutputStyleArgs::Pretty)]
+    #[arg(short, long, default_value_t = TracingOutputStyleArgs::Pretty, global = true)]
     pub style: TracingOutputStyleArgs,
-    #[arg(long, default_value_t = false)]
+    #[arg(long, default_value_t = false, global = true)]
     pub debug: bool,
-    /// Header to leave out of recorded request and response files (e.g. an API key). It is still
-    /// forwarded upstream. Case-insensitive; repeat the flag or separate names with commas.
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Mode {
+    /// Forward requests to the destination and record each exchange.
+    Record(RecordArgs),
+    /// Answer requests from the recorded exchanges.
+    Replay,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct RecordArgs {
+    #[arg(short = 'D', long, value_parser = parse_destination)]
+    pub destination: UrlIR,
+    #[command(flatten)]
+    pub redaction: RedactionArgs,
+}
+
+/// What to leave out of the recorded files. Requests are still forwarded upstream unchanged.
+#[derive(Debug, clap::Args)]
+#[command(next_help_heading = "Redaction")]
+pub struct RedactionArgs {
+    /// Header to leave out of recorded request and response files (e.g. an
+    /// API key).
     #[arg(
         short = 'i',
         long = "ignore-header",
         value_name = "NAME",
         value_delimiter = ','
     )]
-    pub ignore_headers: Vec<HeaderNameIR>,
+    pub header_names: Vec<HeaderNameIR>,
+    /// Regex: leave out every header whose name it matches. Case-insensitive
+    /// and unanchored.
+    #[arg(long = "ignore-header-regex", value_name = "REGEX")]
+    pub header_patterns: Vec<HeaderNamePattern>,
 }
 
 /// Parse and validate the HTTP(S) base URL used for upstream requests.
@@ -93,6 +121,48 @@ fn parse_destination(value: &str) -> Result<UrlIR> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::HeaderNameError;
+    use clap::{
+        CommandFactory,
+        error::{ContextKind, ContextValue, ErrorKind},
+    };
+
+    /// Asserts that parsing failed because `arg`'s value parser rejected `value` with an `E`.
+    fn assert_rejected_by<E: std::error::Error + 'static>(
+        error: clap::Error,
+        arg: &str,
+        value: &str,
+    ) {
+        assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
+        let context = |kind| error.get(kind).cloned();
+        assert_eq!(
+            context(ContextKind::InvalidArg),
+            Some(ContextValue::String(arg.to_owned()))
+        );
+        assert_eq!(
+            context(ContextKind::InvalidValue),
+            Some(ContextValue::String(value.to_owned()))
+        );
+        let source = std::error::Error::source(&error);
+        assert!(source.is_some_and(|source| source.is::<E>()), "{source:?}");
+    }
+
+    fn record_args<'a>(
+        extra: impl IntoIterator<Item = &'a str>,
+    ) -> clap::error::Result<RecordArgs> {
+        let argv = ["erm", "record", "-D", "http://example.test"]
+            .into_iter()
+            .chain(extra);
+        match Args::try_parse_from(argv)?.mode {
+            Mode::Record(args) => Ok(args),
+            Mode::Replay => panic!("parsed `record` as replay"),
+        }
+    }
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Args::command().debug_assert();
+    }
 
     #[test]
     fn reports_cargo_package_version() {
@@ -122,21 +192,12 @@ mod tests {
 
     #[test]
     fn collects_ignored_headers_from_repeats_and_commas() {
-        let args = Args::try_parse_from([
-            "erm",
-            "-D",
-            "http://example.test",
-            "-m",
-            "record",
-            "--ignore-header",
-            "X-Api-Key",
-            "--ignore-header",
-            "authorization,cookie",
-        ])
-        .unwrap();
+        let args =
+            record_args(["--ignore-header", "X-Api-Key", "-i", "authorization,cookie"]).unwrap();
 
         let names: Vec<_> = args
-            .ignore_headers
+            .redaction
+            .header_names
             .iter()
             .map(HeaderNameIR::as_str)
             .collect();
@@ -145,17 +206,53 @@ mod tests {
 
     #[test]
     fn rejects_invalid_ignored_header_names() {
-        let result = Args::try_parse_from([
-            "erm",
-            "-D",
-            "http://example.test",
-            "-m",
-            "record",
-            "--ignore-header",
-            "x api key",
-        ]);
+        let error = record_args(["--ignore-header", "x api key"]).unwrap_err();
+        assert_rejected_by::<HeaderNameError>(error, "--ignore-header <NAME>", "x api key");
+    }
 
-        assert!(result.is_err());
+    #[test]
+    fn collects_ignored_header_regexes_without_splitting_on_commas() {
+        let args = record_args([
+            "--ignore-header-regex",
+            "^x-[a-z]{1,3}-key$",
+            "--ignore-header-regex",
+            "token",
+        ])
+        .unwrap();
+
+        assert_eq!(args.redaction.header_patterns.len(), 2);
+    }
+
+    #[test]
+    fn rejects_invalid_ignored_header_regexes() {
+        let error = record_args(["--ignore-header-regex", "("]).unwrap_err();
+        assert_rejected_by::<regex::Error>(error, "--ignore-header-regex <REGEX>", "(");
+    }
+
+    #[test]
+    fn replay_rejects_record_only_options() {
+        for extra in [
+            ["--ignore-header", "x-api-key"],
+            ["-i", "x-api-key"],
+            ["--ignore-header-regex", "key"],
+            ["--destination", "http://example.test"],
+        ] {
+            let error =
+                Args::try_parse_from(["erm", "replay"].into_iter().chain(extra)).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn common_options_go_before_or_after_the_mode() {
+        for argv in [
+            ["erm", "-p", "9000", "replay"],
+            ["erm", "replay", "-p", "9000"],
+        ] {
+            let args = Args::try_parse_from(argv).unwrap();
+            assert!(matches!(args.mode, Mode::Replay));
+            assert_eq!(args.common.port, 9000);
+        }
     }
 
     #[test]

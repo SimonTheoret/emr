@@ -31,6 +31,7 @@ ahash = "0.8.15"
 tokio-util = "0.7.20"
 serde_json = {version = "1.0.156", optional = true}
 uuid = { version = "1.29.3", features = ["v7"] }
+regex = "1.13.2"
 
 [dev-dependencies]
 insta = "1.49.0"
