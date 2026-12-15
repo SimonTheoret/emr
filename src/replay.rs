@@ -85,3 +85,32 @@ pub async fn replay(common: CommonArgs) {
     let state = ReplayingState { storage };
     serve(common.port, state.clone(), replay_request).await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Format, ir::ERM_HEADER_NAME};
+    use axum::body::{Body, to_bytes};
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn invalid_id_gets_400_naming_the_rule() {
+        let dir = TempDir::new().unwrap();
+        let state = ReplayingState {
+            storage: Arc::new(FSMatcher::new(dir.path(), Format::Ron).unwrap()),
+        };
+        let req = Request::builder()
+            .uri("/")
+            .header(ERM_HEADER_NAME, "Foo")
+            .body(Body::empty())
+            .unwrap();
+
+        let response = replay_request(State(state), req).await.into_response();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("1 to 200 characters"), "{body}");
+        assert!(body.contains("lowercase ASCII letters"), "{body}");
+    }
+}
