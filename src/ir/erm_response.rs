@@ -1,7 +1,7 @@
 use axum::response::IntoResponse;
 use bytes::Bytes;
 use eyre::Result;
-use futures::Stream;
+use futures::{Stream, stream};
 use http::HeaderMap;
 use reqwest::{Error as ReqError, ResponseBuilderExt};
 
@@ -12,7 +12,7 @@ use crate::{
 };
 
 pub struct ERMResponseWithAcc<S> {
-    pub body: BodyStreamWithAcc<S>,
+    pub body: Option<BodyStreamWithAcc<S>>,
     pub url: UrlIR,
     pub version: VersionIR,
     pub headers: HeadersIR,
@@ -34,8 +34,12 @@ where
         let mut current_headers: HeaderMap = self.headers.into();
         sanitize_headers(&mut current_headers);
         *response_headers = current_headers;
+        let body = match self.body {
+            Some(stream) => axum::body::Body::from_stream(stream),
+            None => axum::body::Body::from_stream(stream::empty::<Result<Bytes, ReqError>>()),
+        };
         incomplete_response
-            .body(axum::body::Body::from_stream(self.body))
+            .body(body)
             .expect("Error when building a response")
     }
 }
