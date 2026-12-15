@@ -1,10 +1,12 @@
-use http::Method;
-use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+use http::Method;
+use serde::de::{self, Unexpected};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MethodIR {
     Options,
-    #[default]
     Get,
     Post,
     Put,
@@ -14,6 +16,41 @@ pub enum MethodIR {
     Connect,
     Patch,
     Query,
+    Extension(ExtensionMethod),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionMethod(Method);
+
+impl Ord for ExtensionMethod {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.as_str().cmp(other.0.as_str())
+    }
+}
+
+impl PartialOrd for ExtensionMethod {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Serialize for ExtensionMethod {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ExtensionMethod {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        match Method::from_bytes(token.as_bytes()).map(MethodIR::from) {
+            Ok(MethodIR::Extension(method)) => Ok(method),
+            _ => Err(de::Error::invalid_value(
+                Unexpected::Str(&token),
+                &"an HTTP method token other than Get, Post and the other named variants",
+            )),
+        }
+    }
 }
 
 impl From<Method> for MethodIR {
@@ -39,7 +76,7 @@ impl From<Method> for MethodIR {
         } else if value == Method::QUERY {
             Self::Query
         } else {
-            Self::default()
+            Self::Extension(ExtensionMethod(value))
         }
     }
 }
@@ -57,6 +94,7 @@ impl From<MethodIR> for Method {
             MethodIR::Connect => Method::CONNECT,
             MethodIR::Patch => Method::PATCH,
             MethodIR::Query => Method::QUERY,
+            MethodIR::Extension(ExtensionMethod(method)) => method,
         }
     }
 }
@@ -106,6 +144,21 @@ mod tests {
         let stored = ron::to_string(&MethodIR::from(method)).unwrap();
 
         assert_eq!(stored, r#"Extension("get")"#);
+    }
+
+    #[test]
+    fn deserialization_accepts_only_valid_method_tokens() {
+        let parsed: MethodIR = ron::from_str(r#"Extension("PROPFIND")"#).unwrap();
+
+        assert_eq!(Method::from(parsed).as_str(), "PROPFIND");
+        assert!(ron::from_str::<MethodIR>(r#"Extension("")"#).is_err());
+        assert!(ron::from_str::<MethodIR>(r#"Extension("PROP FIND")"#).is_err());
+    }
+
+    #[test]
+    fn deserialization_rejects_a_named_method_spelled_as_an_extension() {
+        assert!(ron::from_str::<MethodIR>(r#"Extension("GET")"#).is_err());
+        assert!(ron::from_str::<MethodIR>(r#"Extension("QUERY")"#).is_err());
     }
 
     #[test]

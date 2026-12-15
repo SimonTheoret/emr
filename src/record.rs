@@ -84,7 +84,7 @@ async fn forward_request(
     let mut headers: http::HeaderMap = req.headers.clone().into();
     sanitize_headers(&mut headers);
     Ok(client
-        .request(req.method.into(), destination.0)
+        .request(req.method.clone().into(), destination.0)
         .headers(headers)
         .version(req.version.into())
         .body(req.body.clone())
