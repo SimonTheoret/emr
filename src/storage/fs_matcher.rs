@@ -2,6 +2,7 @@ use std::path::Path;
 
 use ahash::AHashMap;
 use dir_walker::Walker;
+use tracing::warn;
 
 use super::{Matcher, MockFileName, STAGING_DIR, StorageMatcherError, deserialize};
 use crate::{
@@ -15,7 +16,7 @@ pub struct FSMatcher {
 
 impl FSMatcher {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError> {
-        let mut walker = Walker::new(&dir).max_depth(0);
+        let mut walker = Walker::new(&dir);
         let format_s = format.to_string();
         let mut entries = walker.walk_dir().map_err(|err| {
             StorageMatcherError::RecursiveDirWalking(err, dir.as_ref().to_path_buf())
@@ -55,7 +56,15 @@ impl FSMatcher {
                     expected_filename,
                 });
             }
-            map.insert(ex.give_id().clone(), ex);
+            let id = ex.give_id().clone();
+            let duplicated = map.insert(id.clone(), ex);
+            if duplicated.is_some() {
+                warn!(
+                    "Duplicated exchange with duplicated id '{:?}' detected at path '{:?}'",
+                    id,
+                    p.clone()
+                );
+            }
         }
         Ok(FSMatcher { map })
     }
