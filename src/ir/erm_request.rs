@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 
 use crate::ir::{Id, RequestError::BodyTooBig};
 
-use super::{HeadersIR, MethodIR, TextOrBytes, UriIR, VersionIR};
+use super::{HeadersIR, MethodIR, UriIR, VersionIR, id::InvalidId};
 
 pub const ERM_HEADER_NAME: &str = "x-erm-id";
 
@@ -28,6 +28,8 @@ pub enum RequestError {
     BodyTooBig(#[from] axum::Error),
     #[error("'x-erm-id' header is missing")]
     ErrorMissingHeader,
+    #[error(transparent)]
+    InvalidId(#[from] InvalidId),
 }
 
 impl ERMRequest {
@@ -41,18 +43,18 @@ impl ERMRequest {
             uri,
             ..
         } = parts;
-        let body = to_bytes(body_req, usize::MAX).await.map_err(BodyTooBig)?;
         let id = headers
             .remove(ERM_HEADER_NAME)
-            .map(Bytes::from_owner)
             .ok_or_else(|| RequestError::ErrorMissingHeader)?;
+        let id = Id::parse(id.as_bytes())?;
+        let body = to_bytes(body_req, usize::MAX).await.map_err(BodyTooBig)?;
         Ok(Self {
             body,
             method: method.into(),
             version: version.into(),
             headers: headers.into(),
             uri: uri.into(),
-            id: Id(TextOrBytes::from(id)),
+            id,
         })
     }
 }

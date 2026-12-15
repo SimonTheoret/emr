@@ -55,6 +55,6 @@ impl Exchange {
             },
             body: vec![],
         };
-        Self::new(request, response, Id(TextOrBytes::Text(id.to_owned())))
+        Self::new(request, response, Id::parse(id.as_bytes()).unwrap())
     }
 }
