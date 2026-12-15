@@ -19,7 +19,7 @@ use crate::{
     cli::{CommonArgs, RecordArgs},
     ir::{
         self, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc, Exchange,
-        FinalResponse, HeadersIR, RequestError, UrlIR, VersionIR,
+        FinalResponse, HeadersIR, MethodIR, RequestError, UrlIR, VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
@@ -116,6 +116,13 @@ async fn forward_request(
         .await?)
 }
 
+/// RFC 9110 §6.4.1: responses to HEAD, and 1xx, 204 and 304 responses, have no content.
+fn response_has_content(method: MethodIR, status: StatusCode) -> bool {
+    method != MethodIR::Head
+        && !status.is_informational()
+        && !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED)
+}
+
 #[instrument(skip_all)]
 async fn record_request(
     State(app_state): State<RecordingState>,
@@ -129,6 +136,7 @@ async fn record_request(
     let storage = app_state.storage.clone();
     let erm_req = ERMRequest::from_request(req).await?;
     let id = erm_req.id.clone();
+    let method = erm_req.method.clone();
     let start = Instant::now();
     let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
     let delay = Instant::now() - start;
@@ -166,14 +174,19 @@ async fn record_request(
         parts: parts_final,
         body: vec![],
     };
-    let s = BodyStreamWithAcc {
-        stream: Box::pin(rep.bytes_stream()),
-        acc: partial_final,
-        chan: tx,
-        last_frame: None,
+    let body = if response_has_content(method, rep.status()) {
+        Some(BodyStreamWithAcc {
+            stream: Box::pin(rep.bytes_stream()),
+            acc: partial_final,
+            chan: tx,
+            last_frame: None,
+        })
+    } else {
+        let _ = tx.send(partial_final);
+        None
     };
     Ok(ERMResponseWithAcc {
-        body: s,
+        body,
         url,
         version,
         headers,
@@ -246,6 +259,13 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), *status);
+            assert!(
+                response
+                    .headers()
+                    .get(http::header::CONTENT_LENGTH)
+                    .is_none_or(|length| length != "0"),
+                "{id} claims a zero-length representation"
+            );
         }
 
         let mut matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
