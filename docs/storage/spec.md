@@ -6,7 +6,7 @@ The structure follows [arc42](https://arc42.org). Sections 7 and 9 are omitted. 
 
 ### 1.1 Requirements overview
 
-An exchange is one recorded request and its response. Its `id` is the value of the request's `x-erm-match` header. Storage saves the `id` with the exchange.
+An exchange is one recorded request and its response. Its `id` is the value of the request's `x-erm-id` header. Storage saves the `id` with the exchange.
 
 ERM runs in one of two modes. Each mode uses one storage trait:
 
@@ -59,7 +59,7 @@ When replaying, ERM loads the in-memory storage from the filesystem storage at s
 
 | Block | Responsibility |
 |---|---|
-| `Id`, `Exchange` | Public types. `Id::parse` validates an `x-erm-match` value. |
+| `Id`, `Exchange` | Public types. `Id::parse` validates an `x-erm-id` value. |
 | `Recorder` trait, filesystem recorder | Sends each exchange over a channel to one writer thread, which writes the temporary file and renames it. |
 | `Matcher` trait, in-memory replayer | A `HashMap<Id, Exchange>`, filled once at startup. Nothing writes to it afterward, so it needs no lock. |
 | Loader | Reads the directory, parses every file, checks that each file name matches its `id`, and reports every corrupted file. |
@@ -100,6 +100,8 @@ The `Id` type accepts a value only if it:
 
 These rules give each `id` its own file name, valid on all three platforms.
 
+Both modes check the `x-erm-id` value of each request with `Id::parse`. If the value breaks these rules, ERM answers `400 Bad Request` with a message that states the rules. In Recording mode, ERM then forwards nothing to the upstream and saves nothing.
+
 ### Atomic writes
 
 The filesystem storage writes each exchange to `<id>.<ext>.tmp` in the same directory, then renames it to `<id>.<ext>`. A crash during the write leaves the previous `<id>.<ext>` intact. The loader ignores `.tmp` files.
@@ -120,7 +122,7 @@ If the target is outside the destination, ERM answers `502 Bad Gateway` with a m
 
 ### Corrupted files while replaying
 
-A file is corrupted if it does not parse in the selected format, or if its name does not match the `id` it contains. At startup, ERM checks every file, prints each corrupted file with the cause, then exits with a non-zero status before it accepts connections.
+A file is corrupted if it does not parse in the selected format, if the `id` it contains breaks the rules in [File names](#file-names), or if its name does not match that `id`. At startup, ERM checks every file, prints each corrupted file with the cause, then exits with a non-zero status before it accepts connections.
 
 ## 10. Quality requirements
 
@@ -145,14 +147,14 @@ Every scenario passes on Linux, macOS, and Windows, with every compiled-in forma
 | The filesystem storage does not call `fsync`. | A power loss or an OS crash can lose a recent recording or leave its file empty. | The startup check reports an empty file as corrupted. Add `File::sync_all` before the rename if this matters. |
 | Two ERM processes record into one directory. | Both write the same `<id>.<ext>.tmp` and can corrupt it. | Run one ERM process per directory. |
 | On Windows, another program has `<id>.<ext>` open while ERM replaces it. | The rename fails, and ERM exits. | The error names the file. Close the program and record again. |
-| A client follows a redirect and sends the same `x-erm-match` value again. | The next hop replaces the `3xx` exchange, so replaying answers the first request with the last hop. | Save each hop in its own file. |
+| A client follows a redirect and sends the same `x-erm-id` value again. | The next hop replaces the `3xx` exchange, so replaying answers the first request with the last hop. | Save each hop in its own file. |
 
 ## 12. Glossary
 
 | Term | Definition |
 |---|---|
 | Exchange | One recorded request and its response. |
-| `id` | The value of the request's `x-erm-match` header. It identifies an exchange and names its file. |
+| `id` | The value of the request's `x-erm-id` header. It identifies an exchange and names its file. |
 | Recording | The mode in which ERM proxies every request to the upstream and saves each exchange. |
 | Replaying | The mode in which ERM answers every request with `matches` and never contacts the upstream. |
 | Upstream | The service that ERM proxies requests to. |
