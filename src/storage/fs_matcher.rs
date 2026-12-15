@@ -129,22 +129,34 @@ mod tests {
     }
 
     #[test]
-    fn loader_ignores_mock_files_in_subdirectories() {
+    fn loader_reads_mocks_in_subdirectories() {
         let dir = TempDir::new().unwrap();
-        let nested = dir.path().join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        let write = |path: &Path, id: &str| {
-            let exchange =
-                Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into());
-            std::fs::write(path, serialize(exchange, Format::Ron).unwrap()).unwrap();
-            Id::parse(id.as_bytes()).unwrap()
-        };
-        let signup = write(&dir.path().join("signup.ron"), "signup");
-        let login = write(&nested.join("login.ron"), "login");
+        let deeper = dir.path().join("nested").join("deeper");
+        std::fs::create_dir_all(&deeper).unwrap();
+        let signup = write_exchange(&dir.path().join("signup.ron"), "signup");
+        let login = write_exchange(&dir.path().join("nested").join("login.ron"), "login");
+        let logout = write_exchange(&deeper.join("logout.ron"), "logout");
 
         let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
 
         assert!(matcher.matches(signup).is_some());
-        assert!(matcher.matches(login).is_none());
+        assert!(matcher.matches(login).is_some());
+        assert!(matcher.matches(logout).is_some());
+    }
+
+    #[test]
+    fn interrupted_write_in_the_staging_dir_leaves_the_mock_in_place() {
+        let dir = TempDir::new().unwrap();
+        let login = write_exchange(&dir.path().join("login.ron"), "login");
+        let complete = std::fs::read(dir.path().join("login.ron")).unwrap();
+        let staging = dir.path().join(STAGING_DIR);
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(staging.join("login.ron"), &complete[..complete.len() / 2]).unwrap();
+
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+
+        let expected =
+            Exchange::with_headers("login", HeaderMap::new().into(), HeaderMap::new().into());
+        assert_eq!(matcher.matches(login), Some(&expected));
     }
 }
