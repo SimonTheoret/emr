@@ -189,3 +189,97 @@ async fn record_request(
         status,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Format,
+        ir::Id,
+        storage::{FSMatcher, Matcher, Redactions},
+    };
+    use axum::{Router, extract::Path, routing::any};
+    use http::Method;
+    use std::time::Duration;
+    use tempfile::TempDir;
+    use tokio::{net::TcpListener, time::sleep};
+
+    async fn serve_on_loopback(app: Router) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}/")
+    }
+
+    fn erm_id(id: &str) -> Id {
+        Id::parse(id.as_bytes()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn records_responses_without_content() {
+        let upstream = serve_on_loopback(Router::new().route(
+            "/{status}",
+            any(|Path(status): Path<u16>| async move {
+                (StatusCode::from_u16(status).unwrap(), "hello")
+            }),
+        ))
+        .await;
+        let dir = TempDir::new().unwrap();
+        let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
+        let state = RecordingState {
+            client: Client::new(),
+            destination: upstream.parse().unwrap(),
+            storage: Arc::new(
+                FSRecorder::new(dir.path(), Format::Ron, redactions, oneshot::channel().0).unwrap(),
+            ),
+        };
+        let erm = serve_on_loopback(
+            Router::new()
+                .route("/{*path}", any(record_request))
+                .with_state(state),
+        )
+        .await;
+
+        let cases = [
+            ("get-200", Method::GET, 200, "hello"),
+            ("head-200", Method::HEAD, 200, ""),
+            ("get-204", Method::GET, 204, ""),
+            ("get-304", Method::GET, 304, ""),
+        ];
+        let client = Client::new();
+        for (id, method, status, _) in &cases {
+            let response = client
+                .request(method.clone(), format!("{erm}{status}"))
+                .header("x-erm-id", *id)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), *status);
+        }
+
+        let mut matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+        for _ in 0..40 {
+            if cases
+                .iter()
+                .all(|(id, ..)| matcher.matches(erm_id(id)).is_some())
+            {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+            matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+        }
+        for (id, _, status, body) in cases {
+            let exchange = matcher
+                .matches(erm_id(id))
+                .unwrap_or_else(|| panic!("{id} was not recorded"));
+            assert_eq!(StatusCode::from(exchange.response.parts.status), status);
+            let recorded_body: Vec<u8> = exchange
+                .response
+                .body
+                .iter()
+                .flat_map(|frame| frame.content.as_ref().to_vec())
+                .collect();
+            assert_eq!(recorded_body, body.as_bytes());
+        }
+    }
+}
