@@ -1,6 +1,5 @@
 use ron::{de, ser::to_string_pretty};
 use std::{ffi::OsString, io, path::PathBuf};
-use tracing::{Level, instrument};
 
 #[cfg(feature = "json")]
 use serde_json::{from_slice, to_string_pretty as json_pretty_string};
@@ -11,10 +10,12 @@ use std::error::Error;
 use thiserror::Error;
 mod fs_matcher;
 mod fs_recorder;
+mod mock_file_name;
 mod redaction;
 
 pub use fs_matcher::FSMatcher;
 pub use fs_recorder::FSRecorder;
+use mock_file_name::MockFileName;
 pub use redaction::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
 const STAGING_DIR: &str = ".erm-staging";
@@ -93,11 +94,6 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
         #[cfg(feature = "json")]
         Format::Json => from_slice(data).map_err(|err| DeserializationError(Box::new(err))),
     }
-}
-
-#[instrument(level = Level::INFO)]
-fn exchange_file_name(id: Id, format: Format) -> OsString {
-    format!("{}.{}", id.as_str(), format).into()
 }
 
 #[cfg(test)]

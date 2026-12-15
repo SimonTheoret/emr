@@ -2,9 +2,8 @@ use std::path::Path;
 
 use ahash::AHashMap;
 use dir_walker::Walker;
-use tracing::warn;
 
-use super::{Matcher, STAGING_DIR, StorageMatcherError, deserialize, exchange_file_name};
+use super::{Matcher, MockFileName, STAGING_DIR, StorageMatcherError, deserialize};
 use crate::{
     Format,
     ir::{Exchange, Id},
@@ -16,7 +15,7 @@ pub struct FSMatcher {
 
 impl FSMatcher {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError> {
-        let mut walker = Walker::new(&dir);
+        let mut walker = Walker::new(&dir).max_depth(0);
         let format_s = format.to_string();
         let mut entries = walker.walk_dir().map_err(|err| {
             StorageMatcherError::RecursiveDirWalking(err, dir.as_ref().to_path_buf())
@@ -49,23 +48,14 @@ impl FSMatcher {
                 Ok(e) => e,
                 Err(err) => return Err(StorageMatcherError::ExchangeSerialization(err, p)),
             };
-            let ex_id = ex.give_id().clone();
-            let expected_filename = exchange_file_name(ex_id, format);
+            let expected_filename = MockFileName::new(ex.give_id(), format).into_os_string();
             if p.file_name().expect("Should have a filename") != expected_filename {
                 return Err(StorageMatcherError::ExchangeSerializationFilename {
                     path: p,
                     expected_filename,
                 });
             }
-            let id = ex.give_id().clone();
-            let duplicated = map.insert(id.clone(), ex);
-            if duplicated.is_some() {
-                warn!(
-                    "Duplicated exchange with duplicated id '{:?}' detected at path '{:?}'",
-                    id,
-                    p.clone()
-                );
-            }
+            map.insert(ex.give_id().clone(), ex);
         }
         Ok(FSMatcher { map })
     }

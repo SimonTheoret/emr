@@ -74,7 +74,7 @@ When replaying, ERM loads the in-memory storage from the filesystem storage at s
 | Recording | Creates the directory if it is missing, replaces the staging dir `.erm-staging` inside it with an empty one, then starts the writer thread. |
 | Replaying | Loads every `<id>.<ext>` file at the top level of the directory into the in-memory storage. If the directory is missing or holds no exchanges, logs a warning and starts with no exchanges. |
 
-Both modes ignore the staging dir `.erm-staging` and files with another extension. They look for files recursively.
+Both modes ignore files with another extension and subdirectories, including the staging dir `.erm-staging`.
 
 ### Saving an exchange
 
