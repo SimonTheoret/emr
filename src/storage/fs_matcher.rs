@@ -137,4 +137,24 @@ mod tests {
         assert!(matcher.matches(login).is_some());
         assert!(matcher.matches(staged).is_none());
     }
+
+    #[test]
+    fn loader_ignores_mock_files_in_subdirectories() {
+        let dir = TempDir::new().unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let write = |path: &Path, id: &str| {
+            let exchange =
+                Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into());
+            std::fs::write(path, serialize(exchange, Format::Ron).unwrap()).unwrap();
+            Id::parse(id.as_bytes()).unwrap()
+        };
+        let signup = write(&dir.path().join("signup.ron"), "signup");
+        let login = write(&nested.join("login.ron"), "login");
+
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+
+        assert!(matcher.matches(signup).is_some());
+        assert!(matcher.matches(login).is_none());
+    }
 }

@@ -99,3 +99,41 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
 fn exchange_file_name(id: Id, format: Format) -> OsString {
     format!("{}.{}", id.as_str(), format).into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::HeaderMap;
+    use tempfile::TempDir;
+
+    #[test]
+    fn recorded_exchange_replays_from_one_file_in_the_mock_dir() {
+        let dir = TempDir::new().unwrap();
+        let exchange = || {
+            Exchange::with_headers(
+                "user_login-2",
+                HeaderMap::new().into(),
+                HeaderMap::new().into(),
+            )
+        };
+        let recorder = FSRecorder::new(
+            dir.path(),
+            Format::Ron,
+            Redactions::new(vec![], vec![], vec![]).unwrap(),
+            tokio::sync::oneshot::channel().0,
+        )
+        .unwrap();
+
+        recorder.save(exchange()).unwrap();
+        recorder.close();
+
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["user_login-2.ron"]);
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+        let id = Id::parse(b"user_login-2").unwrap();
+        assert_eq!(matcher.matches(id), Some(&exchange()));
+    }
+}
