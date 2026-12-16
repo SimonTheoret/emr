@@ -15,7 +15,7 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 | Graceful shutdown | SIGINT and SIGTERM let active exchanges finish, flush recordings, and remove staging files. |
 | Replay startup | Replay loads nested fixtures, ignores unrelated and temporary files, reports corrupt fixtures, and serves a stable snapshot after startup. |
 | Recording publication | A failed upstream body preserves the previous fixture. A successful replacement publishes a complete fixture atomically. |
-| Streaming | The client can read the first chunk before the upstream releases the next. Replay retains the inter-chunk delay and body order. |
+| Streaming | The client receives headers and body chunks as the upstream releases them. Replay retains the header-to-body and inter-chunk delays and body order. |
 | Packaged proxy | The NixOS VM uses the packaged CLI against HTTP and TLS upstreams. |
 
 CLI parsing, IR conversions, and redaction rules are covered by Rust unit tests.

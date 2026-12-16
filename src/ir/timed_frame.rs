@@ -7,6 +7,6 @@ use serde::{Deserialize, Serialize};
 pub struct TimedFrame {
     /// The content of the frame.
     pub content: TextOrBytes,
-    /// Time since the last frame.
+    /// Time since the previous frame or, for the first frame, the response headers.
     pub tslf: Duration,
 }
