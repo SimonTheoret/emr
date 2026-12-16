@@ -107,7 +107,8 @@ async fn record_request(
     let id = erm_req.id.clone();
     let start = Instant::now();
     let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
-    let delay = Instant::now() - start;
+    let headers_received = Instant::now();
+    let delay = headers_received - start;
     let (tx, rx) = channel::<FinalResponse>();
     let save_exchange = async move {
         let cancel = app_state.cancel.clone();
@@ -150,7 +151,7 @@ async fn record_request(
         stream: Box::pin(rep.bytes_stream()),
         acc: partial_final,
         chan: tx,
-        last_frame: None,
+        previous_frame_at: headers_received,
     };
     Ok(ERMResponseWithAcc {
         body: s,

@@ -1,7 +1,6 @@
 use std::{
     convert::Infallible,
     mem::swap,
-    option::Option,
     pin::Pin,
     task::{Context, Poll},
     time::Instant,
@@ -21,7 +20,8 @@ pub struct BodyStreamWithAcc<S> {
     pub stream: Pin<Box<S>>,
     pub acc: FinalResponse,
     pub chan: Sender<FinalResponse>,
-    pub last_frame: Option<Instant>,
+    /// Response header time until the first body frame arrives.
+    pub previous_frame_at: Instant,
 }
 
 #[derive(Debug, Error)]
@@ -46,10 +46,10 @@ impl<S: Stream<Item = Result<Bytes, reqwest::Error>>> Stream for BodyStreamWithA
                     let now = Instant::now();
                     let tf = TimedFrame {
                         content: TextOrBytes::from(b.clone()),
-                        tslf: now - this.last_frame.unwrap_or(now),
+                        tslf: now - this.previous_frame_at,
                     };
                     this.acc.body.push(tf);
-                    this.last_frame = Some(now);
+                    this.previous_frame_at = now;
                     Poll::Ready(Some(Ok(b)))
                 }
             },
