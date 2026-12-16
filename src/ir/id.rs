@@ -24,6 +24,8 @@ pub enum InvalidId {
         "invalid x-erm-id: {character:?} at index {index} is not a lowercase ASCII letter, a digit, '-', or '_'"
     )]
     ForbiddenCharacter { index: usize, character: char },
+    #[error("invalid x-erm-id: byte {byte:#04x} at index {index} is not valid UTF-8")]
+    NotUtf8 { index: usize, byte: u8 },
     #[error("invalid x-erm-id: the id has {length} characters, more than the {max} allowed", max = MAX_LEN)]
     TooLong { length: usize },
     #[error(
@@ -34,9 +36,12 @@ pub enum InvalidId {
 
 impl Id {
     pub fn parse(value: &[u8]) -> Result<Self, InvalidId> {
-        let id = std::str::from_utf8(value).map_err(|err| InvalidId::ForbiddenCharacter {
-            index: err.valid_up_to(),
-            character: char::REPLACEMENT_CHARACTER,
+        let id = std::str::from_utf8(value).map_err(|err| {
+            let index = err.valid_up_to();
+            InvalidId::NotUtf8 {
+                index,
+                byte: value[index],
+            }
         })?;
         if id.is_empty() {
             return Err(InvalidId::Empty);
@@ -125,7 +130,10 @@ mod tests {
         }
         assert_eq!(
             Id::parse(b"ok\xff"),
-            Err(forbidden(2, char::REPLACEMENT_CHARACTER))
+            Err(InvalidId::NotUtf8 {
+                index: 2,
+                byte: 0xff
+            })
         );
     }
 
