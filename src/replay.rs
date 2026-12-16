@@ -28,7 +28,7 @@ struct ReplayingState {
 pub enum ReplayError {
     #[error("no matching id found for id '{:?}'", 0)]
     NoMatchingRequestId(Id),
-    #[error("{}", 0)]
+    #[error("{0}")]
     RequestConversion(#[from] RequestError),
 }
 

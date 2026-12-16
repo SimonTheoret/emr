@@ -31,7 +31,7 @@ pub use header_name::HeaderNameError;
 pub use header_name::HeaderNameIR;
 pub use header_value::HeaderValueIR;
 pub use headers::HeadersIR;
-pub use id::Id;
+pub use id::{Id, InvalidId};
 pub use method::MethodIR;
 pub use status_code::StatusCodeIR;
 use text_bytes::TextOrBytes;

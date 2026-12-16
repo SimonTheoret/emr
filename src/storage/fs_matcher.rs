@@ -70,3 +70,39 @@ impl Matcher for FSMatcher {
         self.map.get(&id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ir::InvalidId, storage::serialize};
+    use http::HeaderMap;
+    use tempfile::TempDir;
+
+    #[test]
+    fn mock_whose_id_breaks_the_rule_fails_to_load() {
+        let dir = TempDir::new().unwrap();
+        let exchange = Exchange::with_headers(
+            "placeholder",
+            HeaderMap::new().into(),
+            HeaderMap::new().into(),
+        );
+        let content = serialize(exchange, Format::Ron)
+            .unwrap()
+            .replace(r#"Text("placeholder")"#, r#"Text("a.b")"#);
+        let path = dir.path().join("a.b.ron");
+        std::fs::write(&path, content).unwrap();
+
+        let Err(err) = FSMatcher::new(dir.path(), Format::Ron) else {
+            panic!("a mock whose id is a.b loaded");
+        };
+        assert!(
+            matches!(&err, StorageMatcherError::ExchangeSerialization(_, p) if *p == path),
+            "{err}"
+        );
+        let reason = InvalidId::ForbiddenCharacter {
+            index: 1,
+            character: '.',
+        };
+        assert!(err.to_string().contains(&reason.to_string()), "{err}");
+    }
+}
