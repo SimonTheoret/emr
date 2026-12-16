@@ -13,20 +13,25 @@ pub struct FSMatcher {
 
 impl FSMatcher {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError> {
-        let mut walker = Walker::new(&dir);
+        let dir = dir.as_ref();
         let format_s = format.to_string();
-        let mut entries = walker.walk_dir().map_err(|err| {
-            StorageMatcherError::RecursiveDirWalking(err, dir.as_ref().to_path_buf())
-        })?;
-        entries.children.retain(|child| {
-            child
-                .dirent
-                .as_ref()
-                .is_none_or(|dirent| dirent.file_name() != STAGING_DIR)
-        });
+        let entries = if matches!(dir.try_exists(), Ok(false)) {
+            None
+        } else {
+            let mut entries = Walker::new(dir)
+                .walk_dir()
+                .map_err(|err| StorageMatcherError::RecursiveDirWalking(err, dir.into()))?;
+            entries.children.retain(|child| {
+                child
+                    .dirent
+                    .as_ref()
+                    .is_none_or(|dirent| dirent.file_name() != STAGING_DIR)
+            });
+            Some(entries)
+        };
         let mut map = AHashMap::with_capacity(96);
         let mut errors = Vec::new();
-        for path in entries.into_iter().filter_map(|e| {
+        for path in entries.into_iter().flatten().filter_map(|e| {
             if e.dirent.file_type().is_ok_and(|t| t.is_file()) {
                 let path = e.dirent.path();
 
@@ -55,6 +60,9 @@ impl FSMatcher {
         }
         if !errors.is_empty() {
             return Err(StorageMatcherError::InvalidFixtures(FixtureErrors(errors)));
+        }
+        if map.is_empty() {
+            warn!(mock_dir = %dir.display(), "No exchanges found");
         }
         Ok(FSMatcher { map })
     }
@@ -230,5 +238,34 @@ mod tests {
         let expected =
             Exchange::with_headers("login", HeaderMap::new().into(), HeaderMap::new().into());
         assert_eq!(matcher.matches(login), Some(&expected));
+    }
+
+    #[test]
+    fn missing_mock_dir_loads_as_empty() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("mocks");
+
+        let matcher = FSMatcher::new(&missing, Format::Ron).unwrap();
+
+        assert!(matcher.map.is_empty());
+        assert!(!missing.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_directory_walking_error_when_parent_is_a_file() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let mock_dir = file.join("mocks");
+
+        let Err(err) = FSMatcher::new(&mock_dir, Format::Ron) else {
+            panic!("loaded a mock directory under a regular file");
+        };
+        let StorageMatcherError::RecursiveDirWalking(cause, path) = err else {
+            panic!("unexpected matcher error: {err}");
+        };
+        assert_eq!(path, mock_dir);
+        assert_eq!(cause.kind(), std::io::ErrorKind::NotADirectory);
     }
 }
