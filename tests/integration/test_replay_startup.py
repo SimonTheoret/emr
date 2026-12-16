@@ -86,3 +86,20 @@ class ReplayStartup(unittest.TestCase):
                     self.assertIn(str(mismatched.resolve()), log)
                     self.assertIn("could not deserialize", log)
                     self.assertIn(f'expected filename: "exchange.{format}"', log)
+
+    def test_missing_or_empty_directory_starts_with_no_exchanges(self):
+        for format in FORMATS:
+            for create_directory in (False, True):
+                with (
+                    self.subTest(format=format, create_directory=create_directory),
+                    TemporaryDirectory() as temporary,
+                ):
+                    fixtures = Path(temporary) / "fixtures"
+                    if create_directory:
+                        fixtures.mkdir()
+
+                    with erm("replay", fixtures, "--format", format) as replay:
+                        status, _, _ = request(replay.port, "GET", "/lookup", ident="exchange")
+                        self.assertEqual(status, 404)
+                        self.assertIn("No exchanges found", replay.logs())
+                    self.assertEqual(fixtures.exists(), create_directory)

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{io::ErrorKind, path::Path};
 
 use ahash::AHashMap;
 use dir_walker::Walker;
@@ -18,14 +18,20 @@ pub struct FSMatcher {
 
 impl FSMatcher {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError> {
-        let mut walker = Walker::new(&dir);
+        let dir = dir.as_ref();
         let format_s = format.to_string();
-        let entries = walker.walk_dir().map_err(|err| {
-            StorageMatcherError::RecursiveDirWalking(err, dir.as_ref().to_path_buf())
-        })?;
+        let entries = match Walker::new(dir).walk_dir() {
+            Ok(entries) => Some(entries),
+            Err(err)
+                if err.kind() == ErrorKind::NotFound && matches!(dir.try_exists(), Ok(false)) =>
+            {
+                None
+            }
+            Err(err) => return Err(StorageMatcherError::RecursiveDirWalking(err, dir.into())),
+        };
         let mut map = AHashMap::with_capacity(96);
         let mut errors = Vec::new();
-        for path in entries.into_iter().filter_map(|e| {
+        for path in entries.into_iter().flatten().filter_map(|e| {
             if e.dirent.file_type().is_ok_and(|t| t.is_file()) {
                 let path = e.dirent.path();
 
@@ -54,6 +60,9 @@ impl FSMatcher {
         }
         if !errors.is_empty() {
             return Err(StorageMatcherError::InvalidFixtures(FixtureErrors(errors)));
+        }
+        if map.is_empty() {
+            warn!(mock_dir = %dir.display(), "No exchanges found");
         }
         Ok(FSMatcher { map })
     }
