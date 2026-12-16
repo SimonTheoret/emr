@@ -28,7 +28,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 url = { version = "2.5.8", features = ["serde"] }
 tempfile = "3.23.0"
 ahash = "0.8.15"
-tokio-util = "0.7.20"
+tokio-util = { version = "0.7.20", features = ["rt"] }
 serde_json = {version = "1.0.156", optional = true}
 uuid = { version = "1.29.3", features = ["v7"] }
 regex = "1.13.2"
