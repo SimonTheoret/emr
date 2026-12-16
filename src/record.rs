@@ -7,7 +7,6 @@ use axum::{
     extract::{Request, State},
     response::IntoResponse,
 };
-use eyre::{Result, eyre};
 
 use reqwest::{Client, ClientBuilder};
 use tokio::{
@@ -46,6 +45,8 @@ impl IntoResponse for RecordError {
 
 #[derive(Debug, Error)]
 pub enum RecordingStopped {
+    #[error("could not initialize the recording storage: {0}")]
+    StorageInit(StorageRecorderError),
     #[error(transparent)]
     WriteFailed(StorageRecorderError),
     #[error("the writer thread stopped without reporting an error")]
@@ -68,8 +69,7 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
             redaction,
             stopped_tx,
         )
-        .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
-        .expect("record storage init error"),
+        .map_err(RecordingStopped::StorageInit)?,
     );
     let state = RecordingState {
         client,
