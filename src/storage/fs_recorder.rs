@@ -1,12 +1,13 @@
-use super::{Recorder, Redactions, StorageRecorderError, exchange_file_name};
+use super::{Recorder, Redactions, STAGING_DIR, StorageRecorderError, exchange_file_name};
 use crate::{Format, ir::Exchange};
 use std::{
-    fs::{create_dir_all, write},
+    fs::{create_dir_all, remove_dir_all, write},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::mpsc::{Sender, channel},
     thread::{self, JoinHandle},
 };
-use tempfile::TempDir;
+use tempfile::Builder;
 use tracing::{Span, error, info};
 
 pub struct FSRecorder {
@@ -25,18 +26,26 @@ impl FSRecorder {
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
         let (tx, rx) = channel::<(Exchange, Span)>();
 
-        let tmp_dir = TempDir::new().map_err(StorageRecorderError::CreateTmpDirError)?;
+        let staging_path = owned_dir.join(STAGING_DIR);
+        if let Err(err) = remove_dir_all(&staging_path)
+            && err.kind() != ErrorKind::NotFound
+        {
+            return Err(StorageRecorderError::StagingDirError(err, staging_path));
+        }
+        let staging_dir = Builder::new()
+            .prefix(STAGING_DIR)
+            .rand_bytes(0)
+            .tempdir_in(&owned_dir)
+            .map_err(|err| StorageRecorderError::StagingDirError(err, staging_path))?;
         let f = move |dir_ref: &Path, mut ex: Exchange| -> Result<(), StorageRecorderError> {
             redactions.apply(&mut ex);
             let id = ex.give_id().clone();
             let content = crate::storage::serialize(ex, format)?;
             let fname = exchange_file_name(id, format);
-            let tmp_path = tmp_dir.path().join(&fname);
+            let tmp_path = staging_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
             let dest = dir_ref.join(&fname);
-            create_dir_all(dir_ref)
-                .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir_ref)))?;
             std::fs::rename(&tmp_path, &dest)
                 .map_err(|err| StorageRecorderError::RenameError(err, tmp_path, dest))?;
             Ok(())
@@ -86,6 +95,32 @@ mod tests {
     use super::*;
     use crate::{ir::HeadersIR, storage::QueryRule};
     use http::{HeaderMap, HeaderValue};
+    use tempfile::TempDir;
+
+    #[test]
+    fn startup_discards_staged_leftovers_and_close_leaves_only_mocks() {
+        let dir = TempDir::new().unwrap();
+        let leftover = dir.path().join(STAGING_DIR);
+        std::fs::create_dir(&leftover).unwrap();
+        std::fs::write(leftover.join("old.ron"), "(partial").unwrap();
+        let recorder = FSRecorder::new(
+            dir.path(),
+            Format::Ron,
+            Redactions::new(vec![], vec![], vec![]).unwrap(),
+        )
+        .unwrap();
+        let exchange =
+            Exchange::with_headers("abc", HeaderMap::new().into(), HeaderMap::new().into());
+
+        recorder.save(exchange).unwrap();
+        recorder.close();
+
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["abc.ron"]);
+    }
 
     #[test]
     fn written_exchange_omits_ignored_headers() {
