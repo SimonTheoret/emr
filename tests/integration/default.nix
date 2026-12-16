@@ -10,6 +10,7 @@ let
   upstreamHttpsPort = 8443;
   ermHttpPort = 4321;
   ermHttpsPort = 4322;
+  casesPerPair = 100;
   pythonEnv = pkgs.python3.withPackages (ps: [ ps.requests ]);
 
   mkErmService =
@@ -30,7 +31,7 @@ let
       serviceConfig = {
         DynamicUser = true;
         StateDirectory = name;
-        ExecStart = "${lib.getExe erm} --destination ${destination} --mock-dir ${mockDirectory} -p ${toString port}";
+        ExecStart = "${lib.getExe erm} record --destination ${destination} --mock-dir ${mockDirectory} --port ${toString port}";
       };
     };
 in
@@ -166,8 +167,15 @@ pkgs.testers.runNixOSTest {
         ''
       else
         ''
-          for seed in [0, 4294967295]:
-              proxy.succeed(f"{echo_command} --seed {seed} --count 100")
+          seeds = (0, 4294967295)
+          for seed in seeds:
+              proxy.succeed(f"{echo_command} --seed {seed} --count ${toString casesPerPair}")
+          for name in ("erm-http", "erm-https"):
+              proxy.wait_until_succeeds(
+                  f"test \"$(find /var/lib/{name}/mocks -maxdepth 1 -type f -name '*.ron' | wc -l)\""
+                  f" -eq {len(seeds) * ${toString casesPerPair}}",
+                  timeout=60,
+              )
         ''
     }
   '';

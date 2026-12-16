@@ -8,11 +8,12 @@ match the request we sent, except for what a proxy is expected to change:
 * hop-by-hop headers and the headers named in ``Connection`` are removed;
 * ``Host`` names the upstream;
 * ``Content-Length`` and ``Transfer-Encoding`` describe the erm -> upstream hop
-  (erm streams request bodies), so they are not compared.
+  and are not compared;
+* ``X-Erm-Id`` (the recording ID) is removed.
 
 Go's HTTP server drops ``Transfer-Encoding`` (and ``Trailer`` on chunked
 requests) before go-httpbin sees the headers, so a leak of either cannot be
-observed here; ``src/proxy.rs`` unit-tests those two.
+observed here.
 
 Over TLS, erm and go-httpbin negotiate HTTP/2, and hyper's HTTP/2 client strips
 connection-specific headers itself (``Connection`` and the names it lists,
@@ -228,6 +229,7 @@ def send(case: Case) -> tuple[requests.Response, HTTPHeaderDict]:
         # name twice. urllib3 writes one line per pair of an HTTPHeaderDict, so
         # swap one in after preparing to send repeated header lines.
         headers = HTTPHeaderDict(prepared.headers)
+        headers.add("X-Erm-Id", f"echo-{case.name}")
         for name, value in case.headers:
             headers.add(name, value)
         prepared.headers = headers
@@ -303,7 +305,7 @@ def check_case(case: Case) -> list[str]:
             f"args: sent {short(case.args)}, upstream saw {short(document['args'])}"
         )
 
-    removed = HOP_BY_HOP | case.nominated | {"host", "content-length"}
+    removed = HOP_BY_HOP | case.nominated | {"host", "content-length", "x-erm-id"}
     expected: dict[str, list[str]] = {}
     for name, value in sent_headers.items():
         if name.lower() not in removed:
@@ -375,7 +377,10 @@ def main() -> int:
 
     cases = [
         generate_case(
-            random.Random(f"{seed}-{p}-{i}"), f"{p}-{i}", proxy.rstrip("/"), upstream
+            random.Random(f"{seed}-{p}-{i}"),
+            f"{seed}-{p}-{i}",
+            proxy.rstrip("/"),
+            upstream,
         )
         for p, (proxy, upstream) in enumerate(args.pair)
         for i in range(args.count)

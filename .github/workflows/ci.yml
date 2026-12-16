@@ -223,38 +223,24 @@ jobs:
       #     purge-primary-key: never
       - run: nix build --out-link result --print-build-logs .#packages.${{ matrix.system }}.${{ matrix.package }}
 
-  # integration:
-  #   name: ${{ matrix.check }} test (${{ matrix.system }})
-  #   needs: package
-  #   runs-on: ${{ matrix.runner }}
-  #   timeout-minutes: 45
-  #   permissions:
-  #     contents: read
-  #     actions: write
-  #   strategy:
-  #     fail-fast: false
-  #     matrix:
-  #       system: [x86_64-linux, aarch64-linux]
-  #       check: [integration, integration-static]
-  #       include:
-  #         - system: x86_64-linux
-  #           runner: ubuntu-26.04
-  #         - system: aarch64-linux
-  #           runner: ubuntu-26.04-arm
-  #         - check: integration
-  #           package: default
-  #         - check: integration-static
-  #           package: static
-  #   steps:
-  #     - *checkout
-  #     - *install-nix
-  #     - *package-cache
-  #     - run: nix build --no-link --print-build-logs .#checks.${{ matrix.system }}.${{ matrix.check }}
-  #     - name: Explore random echo cases
-  #       if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-  #       env:
-  #         EXPLORE_APP: .#apps.${{ matrix.system }}.${{ matrix.check }}-explore
-  #       run: nix run "$EXPLORE_APP" -- --no-interactive
+  integration:
+    name: packaged ${{ matrix.check }} test
+    needs: package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [integration, integration-static]
+    steps:
+      - *checkout
+      - *install-nix
+      - run: nix build --no-link --print-build-logs .#checks.x86_64-linux.${{ matrix.check }}
+      - name: Explore random echo cases
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          EXPLORE_APP: .#apps.x86_64-linux.${{ matrix.check }}-explore
+        run: nix run "$EXPLORE_APP" -- --no-interactive
 
   docker-image:
     name: docker image (${{ matrix.system }})
