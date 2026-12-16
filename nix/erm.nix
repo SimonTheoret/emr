@@ -37,6 +37,7 @@ in
     {
       inherit cargoArtifacts;
       doCheck = true;
+      nativeCheckInputs = [ pkgs.cacert ];
       postInstall = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
         ${pkgs.binutils}/bin/strip --strip-unneeded "$out/bin/${name}"
       '';
