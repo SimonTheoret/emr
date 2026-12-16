@@ -158,7 +158,8 @@ impl RecordingState {
         let id = erm_req.id.clone();
         let start = Instant::now();
         let rep = forward_request(&erm_req, &self.client, &self.destination).await?;
-        let delay = start.elapsed();
+        let headers_received = Instant::now();
+        let delay = headers_received - start;
         let parts = ERMResponseParts {
             url: rep.url().clone().into(),
             version: rep.version().into(),
@@ -184,7 +185,7 @@ impl RecordingState {
                 error!("Error with exchange when saving: {error}");
             }
         };
-        let body = BodyStreamWithAcc::new(rep.bytes_stream(), save_exchange);
+        let body = BodyStreamWithAcc::new(rep.bytes_stream(), headers_received, save_exchange);
         Ok((parts, body))
     }
 }
