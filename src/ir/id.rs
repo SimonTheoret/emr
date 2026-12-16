@@ -34,28 +34,24 @@ pub enum InvalidId {
 
 impl Id {
     pub fn parse(value: &[u8]) -> Result<Self, InvalidId> {
-        if value.is_empty() {
+        let id = std::str::from_utf8(value).map_err(|err| InvalidId::ForbiddenCharacter {
+            index: err.valid_up_to(),
+            character: char::REPLACEMENT_CHARACTER,
+        })?;
+        if id.is_empty() {
             return Err(InvalidId::Empty);
         }
-        let allowed = |b: &u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
-        if let Some(index) = value.iter().position(|b| !allowed(b)) {
-            let character = String::from_utf8_lossy(&value[index..])
-                .chars()
-                .next()
-                .unwrap_or(char::REPLACEMENT_CHARACTER);
+        let allowed = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_');
+        if let Some((index, character)) = id.char_indices().find(|&(_, c)| !allowed(c)) {
             return Err(InvalidId::ForbiddenCharacter { index, character });
         }
-        if value.len() > MAX_LEN {
-            return Err(InvalidId::TooLong {
-                length: value.len(),
-            });
+        if id.len() > MAX_LEN {
+            return Err(InvalidId::TooLong { length: id.len() });
         }
-        let id: String = value.iter().copied().map(char::from).collect();
-        if RESERVED_NAMES.contains(&id.as_str()) {
-            Err(InvalidId::ReservedName(id))
-        } else {
-            Ok(Self(id))
+        if RESERVED_NAMES.contains(&id) {
+            return Err(InvalidId::ReservedName(id.to_owned()));
         }
+        Ok(Self(id.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
