@@ -1,7 +1,10 @@
 use http::StatusCode;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, Weak},
+    time::Instant,
+};
 use thiserror::Error;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{Instrument, error, instrument};
 
 use axum::{
@@ -11,7 +14,7 @@ use axum::{
 use eyre::{Result, eyre};
 
 use reqwest::{Client, ClientBuilder};
-use tokio::{sync::oneshot::channel, task::spawn};
+use tokio::sync::oneshot::channel;
 
 use crate::{
     cli::{CommonArgs, RecordArgs},
@@ -54,25 +57,31 @@ pub async fn record(common: CommonArgs, args: RecordArgs) {
             .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
             .expect("record storage init error"),
     );
+    let save_tasks = TaskTracker::new();
     let state = RecordingState {
         client,
         destination: args.destination,
-        storage,
+        storage: Arc::downgrade(&storage),
         cancel: CancellationToken::new(),
+        save_tasks: save_tasks.clone(),
     };
-    serve(common.port, state.clone(), record_request).await;
+    serve(common.port, state, record_request).await;
 
-    if let Some(store) = Arc::into_inner(state.storage) {
-        store.close()
-    }
+    save_tasks.close();
+    save_tasks.wait().await;
+    Arc::into_inner(storage)
+        .expect("recorder still shared after serving and saving requests")
+        .close();
 }
 
 #[derive(Clone)]
 struct RecordingState {
     client: Client,
     destination: UrlIR,
-    storage: Arc<FSRecorder>,
+    // Axum can retain router clones after graceful serving returns.
+    storage: Weak<FSRecorder>,
     cancel: CancellationToken,
+    save_tasks: TaskTracker,
 }
 
 async fn forward_request(
@@ -102,7 +111,6 @@ async fn record_request(
     >,
     RecordError,
 > {
-    let storage = app_state.storage.clone();
     let erm_req = ERMRequest::from_request(req).await?;
     let id = erm_req.id.clone();
     let start = Instant::now();
@@ -116,6 +124,10 @@ async fn record_request(
         match rep_r {
             Ok(rep) => {
                 let ex = Exchange::new((req, delay).into(), rep, id);
+                let storage = app_state
+                    .storage
+                    .upgrade()
+                    .expect("recorder dropped while a save task was active");
                 if let Err(e) = storage.save(ex) {
                     error!("Error with exchange when saving: {e}");
                     cancel.cancel();
@@ -129,7 +141,7 @@ async fn record_request(
             }
         }
     };
-    spawn(save_exchange.in_current_span());
+    app_state.save_tasks.spawn(save_exchange.in_current_span());
 
     let url: UrlIR = rep.url().clone().into();
     let version: VersionIR = rep.version().into();
