@@ -1,0 +1,148 @@
+"""Run ERM and test upstreams on loopback."""
+
+import os
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from http.client import HTTPConnection, HTTPMessage
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TypeVar
+
+FORMATS = ("ron", "json")
+TIMEOUT = 5
+LOOPBACK = "127.0.0.1"
+T = TypeVar("T")
+
+
+def wait_for(predicate: Callable[[], T], detail: str, timeout: float = TIMEOUT) -> T:
+    deadline = time.monotonic() + timeout
+    while True:
+        result = predicate()
+        if result:
+            return result
+        if time.monotonic() >= deadline:
+            raise AssertionError(detail)
+        time.sleep(0.02)
+
+
+def request(
+    port: int,
+    method: str,
+    path: str,
+    *,
+    ident: str | None = None,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, HTTPMessage, bytes]:
+    headers = dict(headers or {})
+    if ident is not None:
+        headers["x-erm-id"] = ident
+    client = HTTPConnection(LOOPBACK, port, timeout=TIMEOUT)
+    try:
+        client.request(method, path, body=body, headers=headers)
+        response = client.getresponse()
+        return response.status, response.headers, response.read()
+    finally:
+        client.close()
+
+
+@contextmanager
+def upstream(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
+    with ThreadingHTTPServer((LOOPBACK, 0), handler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        try:
+            yield f"http://{LOOPBACK}:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@dataclass
+class ErmProcess:
+    port: int
+    process: subprocess.Popen[bytes]
+    log_path: Path
+
+    def logs(self) -> str:
+        return self.log_path.read_text(errors="replace")
+
+    def stop(self, signum: int = signal.SIGTERM) -> int:
+        if self.process.poll() is None:
+            self.process.send_signal(signum)
+        return self.process.wait(timeout=TIMEOUT)
+
+    def _cleanup(self, *, check_exit: bool) -> None:
+        try:
+            status = self.stop()
+        except subprocess.TimeoutExpired as error:
+            self.process.kill()
+            self.process.wait(timeout=TIMEOUT)
+            raise AssertionError(
+                f"ERM did not stop after SIGTERM\n{self.logs()}"
+            ) from error
+        if check_exit and status != 0:
+            raise AssertionError(f"ERM exited with status {status}\n{self.logs()}")
+
+    def _is_ready(self) -> bool:
+        if self.process.poll() is not None:
+            raise AssertionError(
+                f"ERM exited with status {self.process.returncode} before readiness"
+            )
+        try:
+            return request(self.port, "GET", "/__health")[0] == 200
+        except OSError:
+            return False
+
+
+@contextmanager
+def erm(
+    mode: str,
+    mock_dir: Path,
+    *args: str,
+    ready: bool = True,
+    env: dict[str, str] | None = None,
+) -> Iterator[ErmProcess]:
+    binary = Path(os.environ.get("ERM_BINARY", "target/debug/erm")).resolve()
+    child_env = {
+        **os.environ,
+        "NO_PROXY": LOOPBACK,
+        "no_proxy": LOOPBACK,
+        "RUST_LOG": "info",
+        **(env or {}),
+    }
+    with tempfile.TemporaryDirectory(prefix="erm-test-") as temporary:
+        log_path = Path(temporary, "erm.log")
+        with socket.socket() as reservation:
+            reservation.bind((LOOPBACK, 0))
+            port = reservation.getsockname()[1]
+        with log_path.open("wb") as output:
+            process = subprocess.Popen(
+                [binary, mode, "--mock-dir", mock_dir, "--port", str(port), *args],
+                env=child_env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        child = ErmProcess(port, process, log_path)
+        try:
+            if ready:
+                wait_for(child._is_ready, f"ERM did not become ready on port {port}")
+            yield child
+        except BaseException as error:
+            try:
+                child._cleanup(check_exit=False)
+            except AssertionError as cleanup_error:
+                error.add_note(str(cleanup_error))
+            error.add_note(f"ERM process log\n{child.logs()}")
+            raise
+        else:
+            child._cleanup(check_exit=ready)
