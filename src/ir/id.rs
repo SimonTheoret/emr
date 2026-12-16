@@ -7,6 +7,11 @@ use super::TextOrBytes;
 
 const MAX_LEN: usize = 200;
 
+const RESERVED_NAMES: [&str; 24] = [
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+    "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone, Hash)]
 #[serde(try_from = "RawId", into = "RawId")]
 pub struct Id(String);
@@ -45,17 +50,8 @@ impl Id {
                 length: value.len(),
             });
         }
-        let id = value.iter().copied().map(char::from).collect();
-        let reserved = matches!(
-            value,
-            b"con"
-                | b"prn"
-                | b"aux"
-                | b"nul"
-                | [b'c', b'o', b'm', b'0'..=b'9']
-                | [b'l', b'p', b't', b'0'..=b'9']
-        );
-        if reserved {
+        let id: String = value.iter().copied().map(char::from).collect();
+        if RESERVED_NAMES.contains(&id.as_str()) {
             Err(InvalidId::ReservedName(id))
         } else {
             Ok(Self(id))
