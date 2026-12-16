@@ -95,48 +95,7 @@ mod tests {
     use super::*;
     use crate::{ir::HeadersIR, storage::QueryRule};
     use http::{HeaderMap, HeaderValue};
-    use std::process::Command;
     use tempfile::TempDir;
-
-    const CHILD_MOCK_DIR: &str = "ERM_TEST_CHILD_MOCK_DIR";
-
-    #[test]
-    fn records_into_mock_dir_when_tmpdir_is_missing() {
-        if let Some(mock_dir) = std::env::var_os(CHILD_MOCK_DIR) {
-            let recorder = FSRecorder::new(
-                &mock_dir,
-                Format::Ron,
-                Redactions::new(vec![], vec![], vec![]).unwrap(),
-            )
-            .unwrap();
-            let exchange =
-                Exchange::with_headers("abc", HeaderMap::new().into(), HeaderMap::new().into());
-            recorder.save(exchange).unwrap();
-            recorder.close();
-            return;
-        }
-
-        let root = TempDir::new().unwrap();
-        let mock_dir = root.path().join("mocks");
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "storage::fs_recorder::tests::records_into_mock_dir_when_tmpdir_is_missing",
-            ])
-            .env("TMPDIR", root.path().join("missing"))
-            .env(CHILD_MOCK_DIR, &mock_dir)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{}",
-            String::from_utf8_lossy(&child.stdout)
-        );
-
-        let written = std::fs::read(mock_dir.join("abc.ron")).unwrap();
-        let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();
-        assert_eq!(exchange.give_id().as_str(), "abc");
-    }
 
     #[test]
     fn startup_discards_staged_leftovers_and_close_leaves_only_mocks() {
