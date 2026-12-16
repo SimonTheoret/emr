@@ -74,7 +74,7 @@ impl Matcher for FSMatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::serialize;
+    use crate::{ir::InvalidId, storage::serialize};
     use http::HeaderMap;
     use tempfile::TempDir;
 
@@ -99,5 +99,10 @@ mod tests {
             matches!(&err, StorageMatcherError::ExchangeSerialization(_, p) if *p == path),
             "{err}"
         );
+        let reason = InvalidId::ForbiddenCharacter {
+            index: 1,
+            character: '.',
+        };
+        assert!(err.to_string().contains(&reason.to_string()), "{err}");
     }
 }

@@ -100,7 +100,7 @@ The `Id` type accepts a value only if it:
 
 These rules give each `id` its own file name, valid on all three platforms.
 
-Both modes check the `x-erm-id` value of each request with `Id::parse`. If the value breaks these rules, ERM answers `400 Bad Request` with a message that states the rules. In Recording mode, ERM then forwards nothing to the upstream and saves nothing.
+Both modes check the `x-erm-id` value of each request with `Id::parse`. If the value breaks these rules, ERM answers `400 Bad Request` with a message that names the first rule it breaks. In Recording mode, ERM then forwards nothing to the upstream and saves nothing. `Id::parse` checks in this order: an empty value, a forbidden character, more than 200 characters, then a reserved name.
 
 ### Atomic writes
 
@@ -136,7 +136,7 @@ Every scenario passes on Linux, macOS, and Windows, with every compiled-in forma
 | Q4 | Correctness | Truncate one file and rename another to a different valid `id`. Start in Replaying mode. | ERM lists both files with their causes and exits with a non-zero status. |
 | Q5 | Correctness | Delete the directory while recording, then send a request. | ERM names the file and the cause, and exits with a non-zero status. |
 | Q6 | Correctness | Send Ctrl-C while exchanges are queued. | Every queued exchange is on disk before ERM exits. |
-| Q7 | Correctness | Call `Id::parse` with an uppercase letter, a `/`, `con`, an empty string, and 201 characters. | Each call returns an error. |
+| Q7 | Correctness | Call `Id::parse` with an uppercase letter, a `/`, `con`, an empty string, and 201 characters. | Each call returns the error that names the rule the value breaks. |
 | Q8 | Encapsulation | Change the selected format in the configuration, or build with a different set of format features. | No code outside the storage module changes. |
 
 ## 11. Risks and technical debt

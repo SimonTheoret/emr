@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 
 use crate::ir::{Id, RequestError::BodyTooBig};
 
-use super::{HeadersIR, MethodIR, UriIR, VersionIR, id::InvalidId};
+use super::{HeadersIR, InvalidId, MethodIR, UriIR, VersionIR};
 
 pub const ERM_HEADER_NAME: &str = "x-erm-id";
 
