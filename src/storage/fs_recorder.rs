@@ -87,6 +87,28 @@ mod tests {
     use crate::{ir::HeadersIR, storage::QueryRule};
     use http::{HeaderMap, HeaderValue};
 
+    fn exchange(id: &str) -> Exchange {
+        Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into())
+    }
+
+    fn recorder_on_a_lost_mock_dir(dir: &Path) -> FSRecorder {
+        let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
+        let recorder = FSRecorder::new(dir, Format::Ron, redactions).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        std::fs::write(dir, "").unwrap();
+        recorder
+    }
+
+    #[test]
+    fn failed_write_stops_the_writer_without_panicking() {
+        let parent = TempDir::new().unwrap();
+        let recorder = recorder_on_a_lost_mock_dir(&parent.path().join("mocks"));
+
+        recorder.save(exchange("lost")).unwrap();
+
+        recorder.close();
+    }
+
     #[test]
     fn written_exchange_omits_ignored_headers() {
         let dir = TempDir::new().unwrap();
