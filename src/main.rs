@@ -1,6 +1,6 @@
-use ::tracing::info;
+use ::tracing::{error, info};
 use clap::Parser;
-use std::fmt::Display;
+use std::{fmt::Display, process::ExitCode};
 
 mod cli;
 mod ir;
@@ -46,13 +46,19 @@ impl From<FormatArg> for Format {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     let Args { mode, common } = Args::parse();
     init_tracing(common.style.into(), common.debug);
     info!("Tracing subscriber initialized");
 
     match mode {
         Mode::Replay => replay(common).await,
-        Mode::Record(args) => record(common, *args).await,
+        Mode::Record(args) => {
+            if let Err(err) = record(common, *args).await {
+                error!("Stopped recording: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
     };
+    ExitCode::SUCCESS
 }
