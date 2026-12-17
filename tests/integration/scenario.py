@@ -5,7 +5,7 @@ import tempfile
 import traceback
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -21,6 +21,7 @@ from erm_test_support import (
 )
 
 TEARDOWN = "teardown"
+MISMATCH_EXCERPT_CHARS = 500
 
 
 class InvalidStepError(TypeError):
@@ -208,6 +209,10 @@ class ErmExitError(AssertionError):
     """ERM exited with a non-zero status when stopped."""
 
 
+class ReplayMismatchError(AssertionError):
+    """Replay answered differently from the recording."""
+
+
 @dataclass(frozen=True)
 class Request:
     """An HTTP request for ERM; `ident` is sent as its `x-erm-id`."""
@@ -332,3 +337,37 @@ def wait_for_mocks(format: Format, *idents: str) -> Step:
             wait_for(mock.is_file, timeout_message)
 
     return step
+
+
+def assert_replay_matches_recording(*requests: Request) -> Step:
+    """Require replay to answer `requests` as recording did, header names in any order.
+
+    Without an upstream `Date`, ERM's server dates each response anew, so replay differs."""
+
+    def step(run: Run) -> None:
+        recorded = run.give_responses(Mode.RECORD, *requests)
+        replayed = run.give_responses(Mode.REPLAY, *requests)
+        if not recorded:
+            raise ReplayMismatchError("no response was recorded")
+        if len(replayed) != len(recorded):
+            raise ReplayMismatchError(
+                f"recorded {len(recorded)} responses but replayed {len(replayed)}"
+            )
+        for index, pair in enumerate(zip(recorded, replayed, strict=True)):
+            expected, actual = (_sort_header_names(r) for r in pair)
+            for part in fields(Response):
+                wanted, got = getattr(expected, part.name), getattr(actual, part.name)
+                if wanted != got:
+                    raise ReplayMismatchError(
+                        f"response {index} has a different {part.name}\n"
+                        f"recorded {wanted!r:.{MISMATCH_EXCERPT_CHARS}}\n"
+                        f"replayed {got!r:.{MISMATCH_EXCERPT_CHARS}}"
+                    )
+
+    return step
+
+
+def _sort_header_names(response: Response) -> Response:
+    # The sort is stable, so each name keeps its values in order.
+    headers = sorted(response.headers, key=lambda header: header[0])
+    return replace(response, headers=tuple(headers))
