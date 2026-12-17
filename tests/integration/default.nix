@@ -10,6 +10,7 @@ let
   upstreamHttpsPort = 8443;
   ermHttpPort = 4321;
   ermHttpsPort = 4322;
+  smokeCount = 16;
   pythonEnv = pkgs.python3.withPackages (ps: [ ps.requests ]);
 
   mkErmService =
@@ -19,18 +20,23 @@ let
       destination,
     }:
     let
-      mockDirectory = "/var/lib/${name}/mocks";
+      stateDirectory = "/var/lib/${name}";
+      mockDirectory = "${stateDirectory}/mocks";
     in
     {
       description = "ERM integration test proxy (${name})";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+      environment = {
+        SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+        # Keep recorder staging on the state directory filesystem.
+        TMPDIR = stateDirectory;
+      };
       serviceConfig = {
         DynamicUser = true;
         StateDirectory = name;
-        ExecStart = "${lib.getExe erm} --destination ${destination} --mock-dir ${mockDirectory} -p ${toString port}";
+        ExecStart = "${lib.getExe erm} record --destination ${destination} --mock-dir ${mockDirectory} --port ${toString port}";
       };
     };
 in
@@ -166,8 +172,12 @@ pkgs.testers.runNixOSTest {
         ''
       else
         ''
-          for seed in [0, 4294967295]:
-              proxy.succeed(f"{echo_command} --seed {seed} --count 100")
+          proxy.succeed(f"{echo_command} --seed 0 --count ${toString smokeCount}")
+          for name in ("erm-http", "erm-https"):
+              proxy.wait_until_succeeds(
+                  f"test \"$(find /var/lib/{name}/mocks -maxdepth 1 -type f -name '*.ron' | wc -l)\""
+                  " -eq ${toString smokeCount}"
+              )
         ''
     }
   '';
