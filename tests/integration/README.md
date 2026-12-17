@@ -11,7 +11,7 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 
 | Coverage plan | Observable result |
 | --- | --- |
-| Offline replay | RON and JSON fixtures serve the original binary response and repeated headers after the upstream stops. |
+| Offline replay | RON and JSON fixtures replay seeded random binary bodies and headers, including repeated values, after the upstream stops. |
 | Graceful shutdown | SIGINT and SIGTERM let active exchanges finish, flush recordings, and remove staging files. |
 | Replay startup | Replay loads nested fixtures, ignores unrelated and temporary files, reports corrupt fixtures, and serves a stable snapshot after startup. |
 | Recording publication | A failed upstream body preserves the previous fixture. A successful replacement publishes a complete fixture atomically. |
