@@ -18,6 +18,13 @@ FORMATS = ("ron", "json")
 TIMEOUT = 5
 LOOPBACK = "127.0.0.1"
 
+type Port = int
+type Url = str
+type StatusCode = int
+type ExitStatus = int
+type Log = str
+type RawResponse = tuple[StatusCode, HTTPMessage, bytes]
+
 
 def wait_for[T](predicate: Callable[[], T], detail: str, timeout: float = TIMEOUT) -> T:
     deadline = time.monotonic() + timeout
@@ -31,14 +38,14 @@ def wait_for[T](predicate: Callable[[], T], detail: str, timeout: float = TIMEOU
 
 
 def request(
-    port: int,
+    port: Port,
     method: str,
     path: str,
     *,
     ident: str | None = None,
     body: bytes | None = None,
     headers: dict[str, str] | None = None,
-) -> tuple[int, HTTPMessage, bytes]:
+) -> RawResponse:
     headers = dict(headers or {})
     if ident is not None:
         headers["x-erm-id"] = ident
@@ -52,7 +59,7 @@ def request(
 
 
 @contextmanager
-def upstream(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
+def upstream(handler: type[BaseHTTPRequestHandler]) -> Iterator[Url]:
     with ThreadingHTTPServer((LOOPBACK, 0), handler) as server:
         thread = threading.Thread(
             target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
@@ -67,14 +74,14 @@ def upstream(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
 
 @dataclass
 class ErmProcess:
-    port: int
+    port: Port
     process: subprocess.Popen[bytes]
     log_path: Path
 
-    def logs(self) -> str:
+    def logs(self) -> Log:
         return self.log_path.read_text(errors="replace")
 
-    def stop(self, signum: int = signal.SIGTERM) -> int:
+    def stop(self, signum: int = signal.SIGTERM) -> ExitStatus:
         if self.process.poll() is None:
             self.process.send_signal(signum)
         return self.process.wait(timeout=TIMEOUT)
