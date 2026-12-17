@@ -21,9 +21,15 @@ pub enum MethodIR {
 #[serde(try_from = "String", into = "String")]
 pub struct ExtensionMethodIR(String);
 
-#[derive(Debug, Error)]
-#[error("{0:?} is not an HTTP method token other than Get, Post and the other named variants")]
-pub struct InvalidExtensionMethod(String);
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum InvalidExtensionMethod {
+    #[error("{0:?} is not a valid HTTP method token")]
+    NotAToken(String),
+    #[error(
+        "{0:?} is not an extension method: OPTIONS, GET, POST, PUT, DELETE, HEAD, TRACE, CONNECT, PATCH and QUERY have their own variants"
+    )]
+    NamedMethod(String),
+}
 
 impl TryFrom<String> for ExtensionMethodIR {
     type Error = InvalidExtensionMethod;
@@ -31,7 +37,8 @@ impl TryFrom<String> for ExtensionMethodIR {
     fn try_from(token: String) -> Result<Self, Self::Error> {
         match Method::from_bytes(token.as_bytes()).map(MethodIR::from) {
             Ok(MethodIR::Extension(method)) => Ok(method),
-            _ => Err(InvalidExtensionMethod(token)),
+            Ok(_) => Err(InvalidExtensionMethod::NamedMethod(token)),
+            Err(_) => Err(InvalidExtensionMethod::NotAToken(token)),
         }
     }
 }
@@ -93,7 +100,7 @@ impl From<MethodIR> for Method {
 mod tests {
     use http::Method;
 
-    use super::MethodIR;
+    use super::{ExtensionMethodIR, InvalidExtensionMethod, MethodIR};
     use crate::ir::Exchange;
 
     fn round_trip_through_ron(token: &str) -> Result<(), String> {
@@ -134,12 +141,20 @@ mod tests {
         assert_eq!(Method::from(parsed).as_str(), "PROPFIND");
         assert!(ron::from_str::<MethodIR>(r#"Extension("")"#).is_err());
         assert!(ron::from_str::<MethodIR>(r#"Extension("PROP FIND")"#).is_err());
+        assert_eq!(
+            ExtensionMethodIR::try_from("PROP FIND".to_owned()),
+            Err(InvalidExtensionMethod::NotAToken("PROP FIND".to_owned()))
+        );
     }
 
     #[test]
     fn deserialization_rejects_a_named_method_spelled_as_an_extension() {
         assert!(ron::from_str::<MethodIR>(r#"Extension("GET")"#).is_err());
         assert!(ron::from_str::<MethodIR>(r#"Extension("QUERY")"#).is_err());
+        assert_eq!(
+            ExtensionMethodIR::try_from("GET".to_owned()),
+            Err(InvalidExtensionMethod::NamedMethod("GET".to_owned()))
+        );
     }
 
     #[test]
