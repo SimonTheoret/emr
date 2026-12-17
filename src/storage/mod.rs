@@ -17,12 +17,14 @@ pub use fs_matcher::FSMatcher;
 pub use fs_recorder::FSRecorder;
 pub use redaction::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
+const STAGING_DIR: &str = ".erm-staging";
+
 #[derive(Debug, Error)]
 pub enum StorageRecorderError {
     #[error("could not create directory {1}. Underlying issue: {0}")]
     CreateDirError(io::Error, PathBuf),
-    #[error("could not create temporary directory. Underlying issue: {0}")]
-    CreateTmpDirError(io::Error),
+    #[error("could not prepare the staging directory '{1}'. Underlying issue: {0}")]
+    StagingDirError(io::Error, PathBuf),
     #[error("could not serialize the exchange. Underlying issue: {0}")]
     ExchangeSerializationError(#[from] SerializationError),
     #[error("could not write to path '{1}'. Underlying issue: {0}")]
