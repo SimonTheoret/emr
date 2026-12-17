@@ -4,7 +4,7 @@ use ahash::AHashMap;
 use dir_walker::Walker;
 use tracing::warn;
 
-use super::{Matcher, StorageMatcherError, deserialize, exchange_file_name};
+use super::{Matcher, STAGING_DIR, StorageMatcherError, deserialize, exchange_file_name};
 use crate::{
     Format,
     ir::{Exchange, Id},
@@ -18,9 +18,15 @@ impl FSMatcher {
     pub fn new<P: AsRef<Path>>(dir: P, format: Format) -> Result<Self, StorageMatcherError> {
         let mut walker = Walker::new(&dir);
         let format_s = format.to_string();
-        let entries = walker.walk_dir().map_err(|err| {
+        let mut entries = walker.walk_dir().map_err(|err| {
             StorageMatcherError::RecursiveDirWalking(err, dir.as_ref().to_path_buf())
         })?;
+        entries.children.retain(|child| {
+            child
+                .dirent
+                .as_ref()
+                .is_none_or(|dirent| dirent.file_name() != STAGING_DIR)
+        });
         let mut map = AHashMap::with_capacity(96);
         for p in entries.into_iter().filter_map(|e| {
             if e.dirent.file_type().is_ok_and(|t| t.is_file()) {
@@ -104,5 +110,31 @@ mod tests {
             character: '.',
         };
         assert!(err.to_string().contains(&reason.to_string()), "{err}");
+    }
+
+    fn write_exchange(path: &Path, id: &str) -> Id {
+        let exchange = Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into());
+        let id = exchange.give_id().clone();
+        std::fs::write(
+            path,
+            crate::storage::serialize(exchange, Format::Ron).unwrap(),
+        )
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn loader_skips_files_left_in_the_staging_dir() {
+        let dir = TempDir::new().unwrap();
+        let login = write_exchange(&dir.path().join("login.ron"), "login");
+        let staging = dir.path().join(STAGING_DIR);
+        std::fs::create_dir(&staging).unwrap();
+        let staged = write_exchange(&staging.join("staged.ron"), "staged");
+        std::fs::write(staging.join("partial.ron"), "(request: (").unwrap();
+
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+
+        assert!(matcher.matches(login).is_some());
+        assert!(matcher.matches(staged).is_none());
     }
 }

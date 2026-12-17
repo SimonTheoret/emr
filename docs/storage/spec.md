@@ -71,15 +71,15 @@ When replaying, ERM loads the in-memory storage from the filesystem storage at s
 
 | Mode | Steps |
 |---|---|
-| Recording | Creates the directory if it is missing, then starts the writer thread. |
+| Recording | Creates the directory if it is missing, replaces the staging dir `.erm-staging` inside it with an empty one, then starts the writer thread. |
 | Replaying | Loads every `<id>.<ext>` file at the top level of the directory into the in-memory storage. If the directory is missing or holds no exchanges, logs a warning and starts with no exchanges. |
 
-Both modes ignore `.tmp` files and files with another extension. They look for files recursively.
+Both modes ignore the staging dir `.erm-staging` and files with another extension. They look for files recursively.
 
 ### Saving an exchange
 
 1. The request handler calls `save`, which queues the exchange and returns.
-2. The writer thread takes the next exchange, writes `<id>.<ext>.tmp`, and renames it to `<id>.<ext>`.
+2. The writer thread takes the next exchange, writes `.erm-staging/<id>.<ext>`, and renames it to `<id>.<ext>`.
 3. If the write fails, ERM exits. See [Filesystem errors while recording](#filesystem-errors-while-recording).
 
 ### Shutdown
@@ -104,7 +104,7 @@ Both modes check the `x-erm-id` value of each request with `Id::parse`. If the v
 
 ### Atomic writes
 
-The filesystem storage writes each exchange to `<id>.<ext>.tmp` in the same directory, then renames it to `<id>.<ext>`. A crash during the write leaves the previous `<id>.<ext>` intact. The loader ignores `.tmp` files.
+The filesystem storage writes each exchange to `<id>.<ext>` in the staging dir `.erm-staging` inside the directory, then renames it to `<id>.<ext>`. The staging dir is on the same filesystem as the directory, so the rename never crosses filesystems, and ERM needs no system temp dir. A crash during the write leaves the previous `<id>.<ext>` intact. The loader never reads the staging dir. Recording removes the staging dir when its writer stops, and empties a stale one at startup.
 
 The filesystem storage does not call `fsync`. A power loss or an OS crash can still lose a recent write or leave its file empty.
 
@@ -132,7 +132,7 @@ Every scenario passes on Linux, macOS, and Windows, with every compiled-in forma
 |---|---|---|---|
 | Q1 | Correctness | Save an exchange with binary body frames, repeated headers, and non-zero delays. Restart in Replaying mode and call `matches` with its `id`. | The returned exchange equals the saved one in every field. |
 | Q2 | Correctness | Save the same `id` twice, then restart in Replaying mode. | One file holds the `id`, and `matches` returns the second exchange. |
-| Q3 | Correctness | Leave `login.<ext>.tmp` next to a valid `login.<ext>`, as an interrupted write would. Start in Replaying mode. | ERM starts, and `matches` returns the exchange in `login.<ext>`. |
+| Q3 | Correctness | Leave `.erm-staging/login.<ext>` beside a valid `login.<ext>`, as an interrupted write would. Start in Replaying mode. | ERM starts, and `matches` returns the exchange in `login.<ext>`. |
 | Q4 | Correctness | Truncate one file and rename another to a different valid `id`. Start in Replaying mode. | ERM lists both files with their causes and exits with a non-zero status. |
 | Q5 | Correctness | Delete the directory while recording, then send a request. | ERM names the file and the cause, and exits with a non-zero status. |
 | Q6 | Correctness | Send Ctrl-C while exchanges are queued. | Every queued exchange is on disk before ERM exits. |
@@ -145,7 +145,7 @@ Every scenario passes on Linux, macOS, and Windows, with every compiled-in forma
 |---|---|---|
 | All exchanges live in memory when replaying. | Large recordings can exhaust memory. | Spill exchanges to disk and keep only an index in memory. |
 | The filesystem storage does not call `fsync`. | A power loss or an OS crash can lose a recent recording or leave its file empty. | The startup check reports an empty file as corrupted. Add `File::sync_all` before the rename if this matters. |
-| Two ERM processes record into one directory. | Both write the same `<id>.<ext>.tmp` and can corrupt it. | Run one ERM process per directory. |
+| Two ERM processes record into one directory. | They share the staging dir, so one can overwrite the other's staged file, and a process that starts clears the other's. | Run one ERM process per directory. |
 | On Windows, another program has `<id>.<ext>` open while ERM replaces it. | The rename fails, and ERM exits. | The error names the file. Close the program and record again. |
 | A client follows a redirect and sends the same `x-erm-id` value again. | The next hop replaces the `3xx` exchange, so replaying answers the first request with the last hop. | Save each hop in its own file. |
 
