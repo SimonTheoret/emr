@@ -18,6 +18,22 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 
 `nix build .#checks.<system>.python-lint` runs ruff and ty on every Python script.
 
+## Writing a test
+
+Write a test as a `Scenario` from `scenario.py`. Each phase (`setup`, `launch_erm_record`,
+`launch_record_requests`, `stop_recording_erm`, the three replay counterparts, `teardown`) and
+each `post_` phase takes one optional step. Adding scenarios with `+` merges them phase by phase:
+
+```python
+run_scenario(
+    upstream_until_replay(Handler)
+    + recorder(Format.JSON)
+    + round_trip(Format.JSON, Request("GET", "/path", ident="some-id"))
+    + replayer(Format.JSON)
+    + Scenario(post_launch_record_requests=check_recording)
+)
+```
+
 | Coverage plan | Observable result |
 | --- | --- |
 | Offline replay | RON and JSON fixtures replay seeded random binary bodies and headers, including repeated values, after the upstream stops. |
