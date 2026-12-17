@@ -1,11 +1,24 @@
 """Run integration tests as scenarios: a fixed sequence of optional phases."""
 
+import signal
 import tempfile
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from enum import StrEnum
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+
+from erm_test_support import (
+    ErmProcess,
+    StatusCode,
+    Url,
+    erm,
+    request,
+    upstream,
+    wait_for,
+)
 
 TEARDOWN = "teardown"
 
@@ -27,10 +40,30 @@ class Run:
 
     workdir: Path
     resources: ExitStack
+    upstream: Upstream | None = None
+    erms: dict[Mode, ErmProcess] = field(default_factory=dict)
+    exchanges: list[Exchange] = field(default_factory=list)
 
     @property
     def mock_dir(self) -> Path:
         return self.workdir / "mocks"
+
+    def give_upstream(self) -> Upstream:
+        if self.upstream is None:
+            raise MissingResourceError("no step served an upstream")
+        return self.upstream
+
+    def give_erm(self, mode: Mode) -> ErmProcess:
+        if mode not in self.erms:
+            raise MissingResourceError(f"no step launched ERM in {mode} mode")
+        return self.erms[mode]
+
+    def give_responses(self, mode: Mode, *requests: Request) -> list[Response]:
+        return [
+            exchange.response
+            for exchange in self.exchanges
+            if exchange.mode is mode and exchange.request in requests
+        ]
 
 
 # An action run during one phase of a scenario.
@@ -145,5 +178,157 @@ def _chain(first: Step | None, second: Step | None) -> Step | None:
     def step(run: Run) -> None:
         _call_step(first, run)
         _call_step(second, run)
+
+    return step
+
+
+class Mode(StrEnum):
+    """The ERM subcommand a process runs."""
+
+    RECORD = "record"
+    REPLAY = "replay"
+
+
+class Format(StrEnum):
+    """The file format ERM records exchanges in."""
+
+    RON = "ron"
+    JSON = "json"
+
+
+class MissingResourceError(LookupError):
+    """A step needs a resource that no earlier step started."""
+
+
+class DuplicateResourceError(RuntimeError):
+    """A step started a resource that is already running."""
+
+
+class ErmExitError(AssertionError):
+    """ERM exited with a non-zero status when stopped."""
+
+
+@dataclass(frozen=True)
+class Request:
+    """An HTTP request for ERM; `ident` is sent as its `x-erm-id`."""
+
+    method: str
+    path: str
+    ident: str | None = None
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: bytes | None = None
+
+
+@dataclass(frozen=True)
+class Response:
+    """An HTTP response; `headers` keeps repeated names in received order."""
+
+    status: StatusCode
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """A request sent to ERM running in `mode`, and its response."""
+
+    mode: Mode
+    request: Request
+    response: Response
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """A loopback HTTP server that a recording ERM forwards to."""
+
+    url: Url
+    resources: ExitStack
+
+    def stop(self) -> None:
+        self.resources.close()
+
+
+def serve_upstream(handler: type[BaseHTTPRequestHandler]) -> Step:
+    """Serve `handler` on loopback as the run's upstream."""
+
+    def step(run: Run) -> None:
+        resources = run.resources.enter_context(ExitStack())
+        run.upstream = Upstream(resources.enter_context(upstream(handler)), resources)
+
+    return step
+
+
+def stop_upstream(run: Run) -> None:
+    """Stop the run's upstream from accepting connections; open ones stay served."""
+    run.give_upstream().stop()
+
+
+def make_mock_dir(run: Run) -> None:
+    """Create the run's mock dir, empty."""
+    run.mock_dir.mkdir()
+
+
+def launch_erm(mode: Mode, *args: str) -> Step:
+    """Start ERM in `mode` with extra CLI `args`; recording forwards to the upstream."""
+
+    def step(run: Run) -> None:
+        running = run.erms.get(mode)
+        if running is not None and running.process.poll() is None:
+            raise DuplicateResourceError(f"ERM is already running in {mode} mode")
+        destination = []
+        if mode is Mode.RECORD:
+            destination = ["--destination", run.give_upstream().url]
+        process = erm(mode.value, run.mock_dir, *destination, *args)
+        run.erms[mode] = run.resources.enter_context(process)
+
+    return step
+
+
+def stop_erm(mode: Mode, signum: int = signal.SIGTERM) -> Step:
+    """Send `signum` to the ERM running in `mode` and require a zero exit status."""
+
+    def step(run: Run) -> None:
+        status = run.give_erm(mode).stop(signum)
+        if status != 0:
+            raise ErmExitError(f"ERM {mode} exited with status {status}")
+
+    return step
+
+
+def send(mode: Mode, *requests: Request) -> Step:
+    """Send `requests` in order to the ERM running in `mode`, logging each exchange."""
+
+    def step(run: Run) -> None:
+        port = run.give_erm(mode).port
+        for sent in requests:
+            status, headers, body = request(
+                port,
+                sent.method,
+                sent.path,
+                x_erm_id=sent.ident,
+                body=sent.body,
+                headers=dict(sent.headers),
+            )
+            response = Response(status, tuple(headers.items()), body)
+            run.exchanges.append(Exchange(mode, sent, response))
+
+    return step
+
+
+def wait_for_mocks(format: Format, *idents: str) -> Step:
+    """Wait until the mock dir holds `<ident>.<format>` for each of `idents`."""
+
+    def step(run: Run) -> None:
+        for ident in idents:
+            mock = run.mock_dir / f"{ident}.{format}"
+            statuses = [
+                exchange.response.status
+                for exchange in run.exchanges
+                if exchange.mode is Mode.RECORD and exchange.request.ident == ident
+            ]
+            timeout_message = (
+                f"{mock.name} was never recorded; recording answered {statuses}"
+            )
+            wait_for(mock.is_file, timeout_message)
 
     return step
