@@ -148,7 +148,10 @@ def generate_case(rng: random.Random, name: str, proxy: str, upstream: str) -> C
     segments = [random_string(rng, URL_CHARS, 1, 12) for _ in range(rng.randint(1, 4))]
     path = "/anything/" + "/".join(segments)
     keys = [random_string(rng, URL_CHARS, 1, 8) for _ in range(rng.randint(1, 4))]
-    query = [(rng.choice(keys), random_string(rng, URL_CHARS, 0, 10)) for _ in range(rng.randint(0, 8))]
+    query = [
+        (rng.choice(keys), random_string(rng, URL_CHARS, 0, 10))
+        for _ in range(rng.randint(0, 8))
+    ]
     args: dict[str, list[str]] = {}
     for key, value in query:
         args.setdefault(key, []).append(value)
@@ -163,8 +166,12 @@ def generate_case(rng: random.Random, name: str, proxy: str, upstream: str) -> C
         for _ in range(rng.randint(1, 3)):
             headers.append((random_case_of(rng, header), random_value(rng)))
 
-    for header in rng.sample(sorted(HOP_BY_HOP - REGENERATED - {"connection"}), k=rng.randint(1, 6)):
-        headers.append((random_case_of(rng, header), hop_by_hop_value(rng, header, taken)))
+    for header in rng.sample(
+        sorted(HOP_BY_HOP - REGENERATED - {"connection"}), k=rng.randint(1, 6)
+    ):
+        headers.append(
+            (random_case_of(rng, header), hop_by_hop_value(rng, header, taken))
+        )
 
     # Headers nominated by Connection look exactly like end-to-end ones, so erm
     # can only drop them by parsing Connection. The tokens are spread over one
@@ -179,7 +186,9 @@ def generate_case(rng: random.Random, name: str, proxy: str, upstream: str) -> C
     cuts = sorted(rng.sample(range(1, len(tokens)), k=rng.randint(0, len(tokens) - 1)))
     for start, end in zip([0, *cuts], [*cuts, len(tokens)], strict=True):
         separator = rng.choice((",", ", ", " ,", " , "))
-        headers.append((random_case_of(rng, "connection"), separator.join(tokens[start:end])))
+        headers.append(
+            (random_case_of(rng, "connection"), separator.join(tokens[start:end]))
+        )
 
     body = None
     chunks = None
@@ -212,7 +221,9 @@ def send(case: Case) -> tuple[requests.Response, HTTPHeaderDict]:
         session.trust_env = False
         # The case brings its own Connection lines.
         session.headers.pop("Connection", None)
-        prepared = session.prepare_request(requests.Request(case.method, case.proxy + case.target, data=data))
+        prepared = session.prepare_request(
+            requests.Request(case.method, case.proxy + case.target, data=data)
+        )
         # requests keeps headers in a CaseInsensitiveDict, which cannot hold a
         # name twice. urllib3 writes one line per pair of an HTTPHeaderDict, so
         # swap one in after preparing to send repeated header lines.
@@ -220,7 +231,9 @@ def send(case: Case) -> tuple[requests.Response, HTTPHeaderDict]:
         for name, value in case.headers:
             headers.add(name, value)
         prepared.headers = headers
-        response = session.send(prepared, allow_redirects=False, timeout=TIMEOUT_SECONDS)
+        response = session.send(
+            prepared, allow_redirects=False, timeout=TIMEOUT_SECONDS
+        )
     return response, headers
 
 
@@ -229,7 +242,9 @@ def short(value: object, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def describe_header_diff(expected: dict[str, list[str]], actual: dict[str, list[str]]) -> str:
+def describe_header_diff(
+    expected: dict[str, list[str]], actual: dict[str, list[str]]
+) -> str:
     lines = []
     for name in sorted(expected.keys() - actual.keys()):
         lines.append(f"missing {name}: {short(expected[name])}")
@@ -237,7 +252,9 @@ def describe_header_diff(expected: dict[str, list[str]], actual: dict[str, list[
         lines.append(f"unexpected {name}: {short(actual[name])}")
     for name in sorted(expected.keys() & actual.keys()):
         if expected[name] != actual[name]:
-            lines.append(f"{name}: sent {short(expected[name])}, upstream saw {short(actual[name])}")
+            lines.append(
+                f"{name}: sent {short(expected[name])}, upstream saw {short(actual[name])}"
+            )
     return "headers differ:\n      " + "\n      ".join(lines)
 
 
@@ -275,12 +292,16 @@ def check_case(case: Case) -> list[str]:
     problems = []
 
     if document["method"] != case.method:
-        problems.append(f"method: sent {case.method}, upstream saw {document['method']}")
+        problems.append(
+            f"method: sent {case.method}, upstream saw {document['method']}"
+        )
     expected_url = case.upstream.rstrip("/") + case.target
     if document["url"] != expected_url:
         problems.append(f"url: expected {expected_url}, upstream saw {document['url']}")
     if document["args"] != case.args:
-        problems.append(f"args: sent {short(case.args)}, upstream saw {short(document['args'])}")
+        problems.append(
+            f"args: sent {short(case.args)}, upstream saw {short(document['args'])}"
+        )
 
     removed = HOP_BY_HOP | case.nominated | {"host", "content-length"}
     expected: dict[str, list[str]] = {}
@@ -305,7 +326,9 @@ def check_case(case: Case) -> list[str]:
     return problems
 
 
-async def run_all(cases: list[Case], concurrency: int) -> list[list[str] | BaseException]:
+async def run_all(
+    cases: list[Case], concurrency: int
+) -> list[list[str] | BaseException]:
     loop = asyncio.get_running_loop()
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         tasks = [loop.run_in_executor(pool, check_case, case) for case in cases]
@@ -319,7 +342,9 @@ def log(message: str) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--pair",
         nargs=2,
@@ -328,9 +353,18 @@ def parse_args() -> argparse.Namespace:
         metavar=("PROXY", "UPSTREAM"),
         help="erm base URL and the destination it forwards to (repeatable)",
     )
-    parser.add_argument("--count", type=int, default=200, help="cases per pair (default: %(default)s)")
-    parser.add_argument("--concurrency", type=int, default=16, help="requests in flight (default: %(default)s)")
-    parser.add_argument("--seed", type=int, help="seed to reproduce a run (default: random)")
+    parser.add_argument(
+        "--count", type=int, default=200, help="cases per pair (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=16,
+        help="requests in flight (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--seed", type=int, help="seed to reproduce a run (default: random)"
+    )
     return parser.parse_args()
 
 
@@ -340,7 +374,9 @@ def main() -> int:
     log(f"seed={seed}")
 
     cases = [
-        generate_case(random.Random(f"{seed}-{p}-{i}"), f"{p}-{i}", proxy.rstrip("/"), upstream)
+        generate_case(
+            random.Random(f"{seed}-{p}-{i}"), f"{p}-{i}", proxy.rstrip("/"), upstream
+        )
         for p, (proxy, upstream) in enumerate(args.pair)
         for i in range(args.count)
     ]
@@ -352,7 +388,9 @@ def main() -> int:
             result = [f"{type(result).__name__}: {result}"]
         if result:
             failures += 1
-            log(f"FAIL [{case.name}] {case.method} {case.proxy}{case.target} -> {case.upstream}")
+            log(
+                f"FAIL [{case.name}] {case.method} {case.proxy}{case.target} -> {case.upstream}"
+            )
             for problem in result:
                 log(f"    {problem}")
 

@@ -43,7 +43,9 @@ class RecordReplayTest(unittest.TestCase):
     def test_replays_binary_exchange_after_upstream_stops(self) -> None:
         for recording_format in FORMATS:
             for seed, body_size in SEEDS_AND_BODY_SIZES:
-                with self.subTest(format=recording_format, seed=seed, body_size=body_size):
+                with self.subTest(
+                    format=recording_format, seed=seed, body_size=body_size
+                ):
                     self.check_offline_replay(
                         recording_format, generate_response(seed, body_size)
                     )
