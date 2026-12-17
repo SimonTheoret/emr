@@ -114,9 +114,9 @@ If writing an exchange fails, ERM prints an error that names the file and the ca
 
 ### Redirects while recording
 
-ERM never follows a redirect. The client follows it, through ERM, so ERM records each hop.
+ERM follows at most `--max-redirects` redirects itself (10 by default) and records the final response under the request's `id`. At that limit, or with `--max-redirects 0`, ERM returns the `3xx` to the client. The client follows it, through ERM, so ERM records each hop.
 
-When the upstream answers with a `3xx` status, ERM resolves each `Location` against the URL it called. If the target has the destination's scheme, host, and port, and its path is under the destination's path, ERM replaces `Location` with the rest of the path and the query. The client's next request then goes through ERM to the same target. ERM saves the response with the replaced `Location`, so replaying needs no destination.
+When ERM returns a `3xx` to the client, it resolves each `Location` against the URL it called. If the target has the destination's scheme, host, and port, and its path is under the destination's path, ERM replaces `Location` with the rest of the path and the query. The client's next request then goes through ERM to the same target. ERM saves the response with the replaced `Location`, so replaying needs no destination.
 
 If the target is outside the destination, ERM answers `502 Bad Gateway` with a message that names the `Location`, and saves nothing.
 
