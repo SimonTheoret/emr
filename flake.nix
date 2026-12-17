@@ -134,6 +134,9 @@
               actionlint
               cargo-outdated
               sccache
+              python315
+              ruff
+              ty
             ]);
 
             RUSTC_WRAPPER = "sccache";
@@ -141,7 +144,56 @@
 
           formatter = pkgs.nixfmt;
 
-          checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          checks = {
+            python-lint =
+              let
+                echoPython = pkgs.python3.withPackages (ps: [ ps.requests ]);
+                echoTarget = "py" + pkgs.lib.replaceStrings [ "." ] [ "" ] pkgs.python3.pythonVersion;
+                sources = pkgs.lib.fileset.toSource {
+                  root = ./.;
+                  fileset = pkgs.lib.fileset.unions [
+                    ./ruff.toml
+                    ./ty.toml
+                    (pkgs.lib.fileset.fileFilter (file: file.hasExt "py") ./.)
+                  ];
+                };
+              in
+              pkgs.runCommand "erm-python-lint"
+                {
+                  nativeBuildInputs = [
+                    pkgs.ruff
+                    pkgs.ty
+                  ];
+                }
+                ''
+                  cd ${sources}
+                  # Run every tool, so one build reports every problem.
+                  status=0
+                  ruff check --no-cache . || status=1
+                  ruff format --no-cache --check . || status=1
+                  ty check --error-on-warning || status=1
+                  ty check --error-on-warning --python ${echoPython} \
+                    --python-version ${pkgs.python3.pythonVersion} tests/integration/echo.py || status=1
+                  grep -qF '"tests/integration/echo.py" = "${echoTarget}"' ruff.toml || {
+                    echo "ruff.toml must target ${echoTarget} for echo.py, like the NixOS VM's Python"
+                    status=1
+                  }
+                  [ "$status" = 0 ]
+                  touch "$out"
+                '';
+          }
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            process-integration =
+              pkgs.runCommand "erm-process-integration"
+                {
+                  nativeBuildInputs = [ pkgs.python315 ];
+                  ERM_BINARY = pkgs.lib.getExe erm;
+                  SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+                }
+                ''
+                  python3 -B -m unittest discover -v -s ${./tests/integration}
+                  touch "$out"
+                '';
             integration = integrationTest;
             integration-static = integrationTestStatic;
           };

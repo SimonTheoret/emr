@@ -34,8 +34,10 @@ replay/matching exists as a library function but is not called from the request 
   container image.
 - `.github/workflows/ci.yml` runs formatting, Clippy, tests, compilation, Nix packaging, and the
   Nix-built Docker image for pull requests and pushes to `main`.
+- `nix build .#checks.<system>.python-lint` runs ruff and ty (configured in `ruff.toml` and
+  `ty.toml`) on every Python script; CI runs it too.
 - `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `flake.nix`, `ci.yml`,
-  or itself unless the PR has the `integration` label. It runs `main`'s copy
+  `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration` label. It runs `main`'s copy
   (`pull_request_target`), so a change to the guard takes effect only after merge.
 
 ## Architecture
