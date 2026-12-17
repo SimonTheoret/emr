@@ -96,12 +96,8 @@ jobs:
       - *devshell-cache
       - *cargo-cache
       - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test
-      - name: Build ERM with all recording formats
-        run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo build --locked --all-features
       - name: Run ERM process integration tests
-        env:
-          ERM_BINARY: target/debug/erm
-        run: python3 -m unittest discover -v -s tests/integration
+        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.process-integration
 
   windows-build:
     name: cargo build --all-targets (${{ matrix.runner }})

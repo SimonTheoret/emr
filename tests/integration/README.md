@@ -1,6 +1,13 @@
 # Integration tests
 
-Run the process suite on Linux from the repository root.
+Run the CI process check against the Nix package on x86-64 Linux. Use
+`aarch64-linux` in the output path on ARM Linux.
+
+```sh
+nix build --no-link --print-build-logs .#checks.x86_64-linux.process-integration
+```
+
+These commands run the suite against a local debug build.
 
 ```sh
 cargo build --locked --all-features
