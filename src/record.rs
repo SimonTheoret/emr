@@ -1,17 +1,19 @@
 use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
-use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, error, instrument};
 
 use axum::{
     extract::{Request, State},
     response::IntoResponse,
 };
-use eyre::{Result, eyre};
 
 use reqwest::{Client, ClientBuilder};
-use tokio::{sync::oneshot::channel, task::spawn};
+use tokio::{
+    select,
+    sync::oneshot::{self, channel, error::RecvError},
+    task::spawn,
+};
 
 use crate::{
     cli::{CommonArgs, RecordArgs},
@@ -21,7 +23,7 @@ use crate::{
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
-    storage::{FSRecorder, Recorder},
+    storage::{FSRecorder, Recorder, StorageRecorderError},
 };
 
 #[derive(Debug, Error)]
@@ -41,30 +43,53 @@ impl IntoResponse for RecordError {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum RecordingStopped {
+    #[error("could not initialize the recording storage: {0}")]
+    StorageInit(StorageRecorderError),
+    #[error(transparent)]
+    WriteFailed(StorageRecorderError),
+    #[error("the writer thread stopped without reporting an error")]
+    WriterVanished(#[source] RecvError),
+}
+
 #[instrument(skip_all)]
-pub async fn record(common: CommonArgs, args: RecordArgs) {
+pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), RecordingStopped> {
     let client = ClientBuilder::new()
         .use_rustls_tls()
         .user_agent("erm")
         .build()
         .expect("record client init error");
     let redaction = args.redaction.into_redactions().expect("invalid redaction");
+    let (stopped_tx, stopped) = oneshot::channel();
     let storage = Arc::new(
-        FSRecorder::new(&common.mock_dir, common.format.into(), redaction)
-            .map_err(|err| eyre!("Could not initialize the recording storage: {err}"))
-            .expect("record storage init error"),
+        FSRecorder::new(
+            &common.mock_dir,
+            common.format.into(),
+            redaction,
+            stopped_tx,
+        )
+        .map_err(RecordingStopped::StorageInit)?,
     );
     let state = RecordingState {
         client,
         destination: args.destination,
         storage,
-        cancel: CancellationToken::new(),
     };
-    serve(common.port, state.clone(), record_request).await;
+    select! {
+        () = serve(common.port, state.clone(), record_request) => {}
+        report = stopped => {
+            return Err(match report {
+                Ok(failure) => RecordingStopped::WriteFailed(failure),
+                Err(closed) => RecordingStopped::WriterVanished(closed),
+            });
+        }
+    }
 
     if let Some(store) = Arc::into_inner(state.storage) {
         store.close()
     }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -72,7 +97,6 @@ struct RecordingState {
     client: Client,
     destination: UrlIR,
     storage: Arc<FSRecorder>,
-    cancel: CancellationToken,
 }
 
 async fn forward_request(
@@ -110,7 +134,6 @@ async fn record_request(
     let delay = Instant::now() - start;
     let (tx, rx) = channel::<FinalResponse>();
     let save_exchange = async move {
-        let cancel = app_state.cancel.clone();
         let req = erm_req;
         let rep_r = rx.await;
         match rep_r {
@@ -118,13 +141,10 @@ async fn record_request(
                 let ex = Exchange::new((req, delay).into(), rep, id);
                 if let Err(e) = storage.save(ex) {
                     error!("Error with exchange when saving: {e}");
-                    cancel.cancel();
-                    panic!("{:?}", e);
                 }
             }
             Err(e) => {
                 error!("Error with exchange: {e}");
-                cancel.cancel();
                 panic!("{:?}", e);
             }
         }

@@ -7,6 +7,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tracing::{Span, error, info};
 
 pub struct FSRecorder {
@@ -19,6 +20,7 @@ impl FSRecorder {
         dir: P,
         format: Format,
         redactions: Redactions,
+        stopped: oneshot::Sender<StorageRecorderError>,
     ) -> Result<Self, StorageRecorderError> {
         let owned_dir = dir.as_ref().to_owned();
         create_dir_all(&dir)
@@ -45,16 +47,21 @@ impl FSRecorder {
         let handle = thread::spawn(move || {
             // Each exchange carries the span of the request that produced it,
             // so the write is logged under that request's id.
-            for (ex, span) in rx.iter() {
+            let failure = rx.into_iter().find_map(|(ex, span)| {
                 let _guard = span.enter();
-                let res = f(&owned_dir, ex);
-                match res {
-                    Result::Ok(_) => info!("Written exchange to disk"),
-                    Result::Err(e) => {
+                match f(&owned_dir, ex) {
+                    Ok(()) => {
+                        info!("Written exchange to disk");
+                        None
+                    }
+                    Err(e) => {
                         error!("Error with exchange: {e}");
-                        panic!("Error when writing exchange: {e}")
+                        Some(e)
                     }
                 }
+            });
+            if let Some(failure) = failure {
+                let _ = stopped.send(failure);
             }
         });
         Ok(Self {
@@ -87,6 +94,54 @@ mod tests {
     use crate::{ir::HeadersIR, storage::QueryRule};
     use http::{HeaderMap, HeaderValue};
 
+    fn exchange(id: &str) -> Exchange {
+        Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into())
+    }
+
+    fn recorder_on_a_lost_mock_dir(
+        dir: &Path,
+    ) -> (FSRecorder, oneshot::Receiver<StorageRecorderError>) {
+        let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
+        let (stopped_tx, stopped) = oneshot::channel();
+        let recorder = FSRecorder::new(dir, Format::Ron, redactions, stopped_tx).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        std::fs::write(dir, "").unwrap();
+        (recorder, stopped)
+    }
+
+    #[test]
+    fn failed_write_is_reported_and_stops_the_writer_without_panicking() {
+        let parent = TempDir::new().unwrap();
+        let dir = parent.path().join("mocks");
+        let (recorder, stopped) = recorder_on_a_lost_mock_dir(&dir);
+
+        recorder.save(exchange("lost")).unwrap();
+
+        let failure = stopped
+            .blocking_recv()
+            .expect("the writer stopped without reporting");
+        assert!(
+            failure.to_string().contains(dir.to_str().unwrap()),
+            "{failure}"
+        );
+        recorder.close();
+    }
+
+    #[test]
+    fn save_after_the_writer_stopped_returns_an_error() {
+        let parent = TempDir::new().unwrap();
+        let (recorder, stopped) = recorder_on_a_lost_mock_dir(&parent.path().join("mocks"));
+        recorder.save(exchange("lost")).unwrap();
+        stopped.blocking_recv().unwrap();
+
+        let refused = recorder.save(exchange("refused"));
+
+        assert!(
+            matches!(refused, Err(StorageRecorderError::WriterClosed(_))),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn written_exchange_omits_ignored_headers() {
         let dir = TempDir::new().unwrap();
@@ -94,6 +149,7 @@ mod tests {
             dir.path(),
             Format::Ron,
             Redactions::new(vec!["authorization".parse().unwrap()], vec![], vec![]).unwrap(),
+            oneshot::channel().0,
         )
         .unwrap();
         let mut request = HeaderMap::new();
@@ -132,6 +188,7 @@ mod tests {
                 ],
             )
             .unwrap(),
+            oneshot::channel().0,
         )
         .unwrap();
         let mut exchange =

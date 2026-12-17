@@ -30,7 +30,7 @@ pub enum StorageRecorderError {
     #[error("could not rename from '{1}' to '{2}. Underlying issue: {0}")]
     RenameError(io::Error, PathBuf, PathBuf),
     #[error("could not save the exchange, writer is closed. Send error: {0}")]
-    WriterClosed(Box<dyn Error>),
+    WriterClosed(Box<dyn Error + Send + Sync>),
 }
 
 pub trait Recorder: Sized {
@@ -61,7 +61,7 @@ pub trait Matcher: Sized {
 }
 
 #[derive(Debug, Error)]
-pub struct SerializationError(Box<dyn Error>);
+pub struct SerializationError(Box<dyn Error + Send + Sync>);
 impl std::fmt::Display for SerializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
