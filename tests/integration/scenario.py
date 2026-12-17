@@ -188,6 +188,10 @@ class ReplayMismatchError(AssertionError):
     """Replay answered differently from the recording."""
 
 
+class InvalidRoundTripError(ValueError):
+    """A round trip needs at least one request, each with an ident to find its mock."""
+
+
 @dataclass(frozen=True)
 class Request:
     """An HTTP request for ERM; `ident` is sent as its `x-erm-id`."""
@@ -347,3 +351,40 @@ def _drop_generated_headers(response: Response) -> Response:
         if name.lower() not in SERVER_GENERATED_HEADERS
     )
     return replace(response, headers=kept)
+
+
+def upstream_until_replay(handler: type[BaseHTTPRequestHandler]) -> Scenario:
+    """Serve `handler` as the upstream until recording stops, so replay runs offline."""
+    return Scenario(
+        setup=serve_upstream(handler), post_stop_recording_erm=stop_upstream
+    )
+
+
+def recorder(format: Format, *args: str, signum: int = signal.SIGTERM) -> Scenario:
+    """Launch a recording ERM with extra CLI `args`, then stop it with `signum`."""
+    return Scenario(
+        launch_erm_record=launch_erm(Mode.RECORD, "--format", format, *args),
+        stop_recording_erm=stop_erm(Mode.RECORD, signum),
+    )
+
+
+def replayer(format: Format, *args: str, signum: int = signal.SIGTERM) -> Scenario:
+    """Launch a replaying ERM with extra CLI `args`, then stop it with `signum`."""
+    return Scenario(
+        launch_erm_replay=launch_erm(Mode.REPLAY, "--format", format, *args),
+        stop_replaying_erm=stop_erm(Mode.REPLAY, signum),
+    )
+
+
+def round_trip(format: Format, *requests: Request) -> Scenario:
+    """Send `requests` while recording, wait for their mocks, resend them while replaying,
+    and compare the responses."""
+    idents = [sent.ident for sent in requests if sent.ident]
+    if not requests or len(idents) != len(requests):
+        raise InvalidRoundTripError(f"cannot round trip {requests!r}")
+    return Scenario(
+        launch_record_requests=send(Mode.RECORD, *requests),
+        post_launch_record_requests=wait_for_mocks(format, *idents),
+        launch_replay_requests=send(Mode.REPLAY, *requests),
+        post_launch_replay_requests=assert_replay_matches_recording(*requests),
+    )
