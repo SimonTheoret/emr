@@ -13,15 +13,13 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TypeVar
 
 FORMATS = ("ron", "json")
 TIMEOUT = 5
 LOOPBACK = "127.0.0.1"
-T = TypeVar("T")
 
 
-def wait_for(predicate: Callable[[], T], detail: str, timeout: float = TIMEOUT) -> T:
+def wait_for[T](predicate: Callable[[], T], detail: str, timeout: float = TIMEOUT) -> T:
     deadline = time.monotonic() + timeout
     while True:
         result = predicate()
