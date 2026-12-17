@@ -1,6 +1,7 @@
 import signal
 import unittest
 from http.server import BaseHTTPRequestHandler
+from typing import override
 from urllib.parse import urlsplit
 
 from erm_test_support import ErmProcess, request
@@ -8,30 +9,40 @@ from scenario import (
     DuplicateResourceError,
     ErmExitError,
     Format,
+    InvalidRoundTripError,
     MissingResourceError,
     Mode,
+    ReplayMismatchError,
     Request,
     Run,
     Scenario,
     Step,
     launch_erm,
     make_mock_dir,
+    recorder,
+    replayer,
+    round_trip,
     run_scenario,
     send,
     serve_upstream,
     stop_erm,
     stop_upstream,
+    upstream_until_replay,
     wait_for_mocks,
 )
 
 ECHOED = "x-echo"
 # Out of sorted order: ERM may reorder header names, but not a name's values.
 COOKIES = ("b=2", "a=1")
+# Long past, so a Date that ERM would generate on replay instead differs from it.
+UPSTREAM_DATE = "Mon, 01 Jan 2001 00:00:00 GMT"
 
 REQUESTS = (
     Request("GET", "/first", ident="first", headers={ECHOED: "sent"}),
     Request("POST", "/second", ident="second", body=b"\x00payload\xff"),
 )
+NEVER_RECORDED = Request("GET", "/probe", ident="never-recorded")
+NOT_FOUND = 404
 
 
 def describe(method: str, path: str, body: bytes) -> bytes:
@@ -56,6 +67,10 @@ class Describing(BaseHTTPRequestHandler):
         self.wfile.write(answer)
 
     do_POST = do_GET
+
+    @override
+    def date_time_string(self, timestamp: float | None = None) -> str:
+        return UPSTREAM_DATE
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -84,8 +99,14 @@ def fail(_run: Run) -> None:
     raise RuntimeError("later phase failed")
 
 
+def remove_mocks(run: Run) -> None:
+    for mock in run.mock_dir.iterdir():
+        if mock.is_file():
+            mock.unlink()
+
+
 class ScenarioStepsTest(unittest.TestCase):
-    def test_steps_record_then_replay_offline(self) -> None:
+    def test_round_trip_replays_offline(self) -> None:
         for recording_format in Format:
             with self.subTest(format=recording_format):
 
@@ -113,32 +134,21 @@ class ScenarioStepsTest(unittest.TestCase):
                 def check_offline(run: Run) -> None:
                     self.assertFalse(is_upstream_up(run))
 
-                def check_replay(run: Run) -> None:
-                    replayed = run.give_responses(Mode.REPLAY, *REQUESTS)
-                    self.assertEqual(len(replayed), len(REQUESTS))
-                    self.assertEqual(
-                        replayed, run.give_responses(Mode.RECORD, *REQUESTS)
-                    )
+                def check_probe(run: Run) -> None:
+                    (probed,) = run.give_responses(Mode.REPLAY, NEVER_RECORDED)
+                    self.assertEqual(probed.status, NOT_FOUND)
 
-                idents = [r.ident for r in REQUESTS if r.ident is not None]
                 run_scenario(
-                    record(recording_format, *REQUESTS)
-                    + Scenario(
-                        post_launch_record_requests=wait_for_mocks(
-                            recording_format, *idents
-                        ),
-                        post_stop_recording_erm=stop_upstream,
-                        launch_erm_replay=launch_erm(
-                            Mode.REPLAY, "--format", recording_format
-                        ),
-                        post_launch_erm_replay=check_offline,
-                        launch_replay_requests=send(Mode.REPLAY, *REQUESTS),
-                        post_launch_replay_requests=check_replay,
-                        stop_replaying_erm=stop_erm(Mode.REPLAY),
-                    )
+                    upstream_until_replay(Describing)
+                    + recorder(recording_format, signum=signal.SIGINT)
+                    + round_trip(recording_format, *REQUESTS)
+                    + replayer(recording_format)
                     + Scenario(
                         post_launch_record_requests=check_recording,
                         post_stop_recording_erm=check_mocks,
+                        post_launch_erm_replay=check_offline,
+                        launch_replay_requests=send(Mode.REPLAY, NEVER_RECORDED),
+                        post_stop_replaying_erm=check_probe,
                     )
                 )
 
@@ -203,6 +213,58 @@ class ScenarioStepsTest(unittest.TestCase):
             with self.subTest(step=name):
                 with self.assertRaises(MissingResourceError):
                     run_scenario(Scenario(setup=step))
+
+
+class ScenarioPiecesTest(unittest.TestCase):
+    def test_round_trip_reports_a_replay_that_differs(self) -> None:
+        with self.assertRaises(ReplayMismatchError) as raised:
+            run_scenario(
+                upstream_until_replay(Describing)
+                + recorder(Format.RON)
+                + round_trip(Format.RON, REQUESTS[0])
+                + replayer(Format.RON)
+                + Scenario(post_stop_recording_erm=remove_mocks)
+            )
+        self.assertIn("different status", str(raised.exception))
+        self.assertIn(
+            "in scenario phase post_launch_replay_requests", raised.exception.__notes__
+        )
+
+    def test_round_trip_waits_for_mocks_in_its_format(self) -> None:
+        with self.assertRaises(AssertionError) as raised:
+            run_scenario(
+                upstream_until_replay(Describing)
+                + recorder(Format.JSON)
+                + round_trip(Format.RON, REQUESTS[0])
+            )
+        self.assertIn("first.ron was never recorded", str(raised.exception))
+        self.assertIn(
+            "in scenario phase post_launch_record_requests", raised.exception.__notes__
+        )
+
+    def test_round_trip_needs_requests_with_idents(self) -> None:
+        batches = {
+            "none": (),
+            "no ident": (Request("GET", "/"),),
+            "empty ident": (Request("GET", "/", ident=""),),
+            "one without ident": (REQUESTS[0], Request("GET", "/")),
+        }
+        for name, requests in batches.items():
+            with self.subTest(requests=name):
+                with self.assertRaises(InvalidRoundTripError):
+                    round_trip(Format.RON, *requests)
+
+    def test_pieces_stop_erm_with_the_given_signal(self) -> None:
+        killed = {
+            "recorder": upstream_until_replay(Describing)
+            + recorder(Format.RON, signum=signal.SIGKILL),
+            "replayer": Scenario(setup=make_mock_dir)
+            + replayer(Format.RON, signum=signal.SIGKILL),
+        }
+        for piece, scenario in killed.items():
+            with self.subTest(piece=piece):
+                with self.assertRaises(ErmExitError):
+                    run_scenario(scenario)
 
 
 if __name__ == "__main__":
