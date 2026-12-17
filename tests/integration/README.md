@@ -16,6 +16,8 @@ ERM_BINARY=target/debug/erm python3 -m unittest discover -v -s tests/integration
 
 The suite uses the real ERM executable, loopback HTTP, and private temporary directories.
 
+`nix build .#checks.<system>.python-lint` runs ruff and ty on every Python script.
+
 | Coverage plan | Observable result |
 | --- | --- |
 | Offline replay | RON and JSON fixtures replay seeded random binary bodies and headers, including repeated values, after the upstream stops. |

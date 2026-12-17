@@ -1,0 +1,7 @@
+target-version = "py315"
+# The NixOS echo harness runs on the default nixpkgs Python; python-lint checks they agree.
+per-file-target-version = { "tests/integration/echo.py" = "py313" }
+
+[lint]
+# UP enforces current syntax (PEP 695 generics and aliases); ARG flags unused parameters.
+extend-select = ["UP", "ARG"]

@@ -1,0 +1,7 @@
+[environment]
+python-version = "3.15"
+root = ["tests/integration"]
+
+[src]
+# The NixOS echo harness runs on another Python; the python-lint check covers it apart.
+exclude = ["**/tests/integration/echo.py"]

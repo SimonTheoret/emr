@@ -158,6 +158,18 @@ jobs:
   #       if: failure()
   #       run: echo "::warning title=Cargo dependencies check failed::Cargo dependencies are outdated or the check could not run; see the job log."
 
+  python-lint:
+    name: python lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *install-nix
+      - name: Lint and type-check Python scripts
+        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.python-lint
+
   process-integration:
     name: process integration test (${{ matrix.system }})
     needs: package
