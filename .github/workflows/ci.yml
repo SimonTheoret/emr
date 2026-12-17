@@ -96,8 +96,6 @@ jobs:
       - *devshell-cache
       - *cargo-cache
       - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test
-      - name: Run ERM process integration tests
-        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.process-integration
 
   windows-build:
     name: cargo build --all-targets (${{ matrix.runner }})
@@ -159,6 +157,24 @@ jobs:
   #     - name: Show warning
   #       if: failure()
   #       run: echo "::warning title=Cargo dependencies check failed::Cargo dependencies are outdated or the check could not run; see the job log."
+
+  process-integration:
+    name: process integration test (${{ matrix.system }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-26.04
+          - system: aarch64-linux
+            runner: ubuntu-26.04-arm
+    steps:
+      - *checkout
+      - *install-nix
+      - run: nix build --no-link --print-build-logs .#checks.${{ matrix.system }}.process-integration
 
   package:
     name: nix ${{ matrix.package }} package (${{ matrix.system }})
