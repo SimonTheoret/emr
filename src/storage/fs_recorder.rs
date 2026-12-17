@@ -1,4 +1,4 @@
-use super::{Recorder, Redactions, STAGING_DIR, StorageRecorderError, exchange_file_name};
+use super::{MockFileName, Recorder, Redactions, STAGING_DIR, StorageRecorderError};
 use crate::{Format, ir::Exchange};
 use std::{
     fs::{create_dir_all, remove_dir_all, write},
@@ -41,9 +41,8 @@ impl FSRecorder {
             .map_err(|err| StorageRecorderError::StagingDirError(err, staging_path))?;
         let f = move |dir_ref: &Path, mut ex: Exchange| -> Result<(), StorageRecorderError> {
             redactions.apply(&mut ex);
-            let id = ex.give_id().clone();
+            let fname = MockFileName::new(ex.give_id(), format);
             let content = crate::storage::serialize(ex, format)?;
-            let fname = exchange_file_name(id, format);
             let tmp_path = staging_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
@@ -198,7 +197,7 @@ mod tests {
         recorder.save(exchange).unwrap();
         recorder.close();
 
-        let written = std::fs::read(dir.path().join(exchange_file_name(id, Format::Ron))).unwrap();
+        let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let headers = crate::storage::deserialize(&written, Format::Ron)
             .unwrap()
             .request
@@ -238,7 +237,7 @@ mod tests {
         recorder.save(exchange).unwrap();
         recorder.close();
 
-        let written = std::fs::read(dir.path().join(exchange_file_name(id, Format::Ron))).unwrap();
+        let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();
         assert_eq!(
             exchange.request.parts.uri.to_string(),

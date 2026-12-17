@@ -4,7 +4,7 @@ use ahash::AHashMap;
 use dir_walker::Walker;
 use tracing::warn;
 
-use super::{Matcher, STAGING_DIR, StorageMatcherError, deserialize, exchange_file_name};
+use super::{Matcher, MockFileName, STAGING_DIR, StorageMatcherError, deserialize};
 use crate::{
     Format,
     ir::{Exchange, Id},
@@ -49,8 +49,7 @@ impl FSMatcher {
                 Ok(e) => e,
                 Err(err) => return Err(StorageMatcherError::ExchangeSerialization(err, p)),
             };
-            let ex_id = ex.give_id().clone();
-            let expected_filename = exchange_file_name(ex_id, format);
+            let expected_filename = MockFileName::new(ex.give_id(), format).into_os_string();
             if p.file_name().expect("Should have a filename") != expected_filename {
                 return Err(StorageMatcherError::ExchangeSerializationFilename {
                     path: p,
@@ -136,5 +135,37 @@ mod tests {
 
         assert!(matcher.matches(login).is_some());
         assert!(matcher.matches(staged).is_none());
+    }
+
+    #[test]
+    fn loader_reads_mocks_in_subdirectories() {
+        let dir = TempDir::new().unwrap();
+        let deeper = dir.path().join("nested").join("deeper");
+        std::fs::create_dir_all(&deeper).unwrap();
+        let signup = write_exchange(&dir.path().join("signup.ron"), "signup");
+        let login = write_exchange(&dir.path().join("nested").join("login.ron"), "login");
+        let logout = write_exchange(&deeper.join("logout.ron"), "logout");
+
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+
+        assert!(matcher.matches(signup).is_some());
+        assert!(matcher.matches(login).is_some());
+        assert!(matcher.matches(logout).is_some());
+    }
+
+    #[test]
+    fn interrupted_write_in_the_staging_dir_leaves_the_mock_in_place() {
+        let dir = TempDir::new().unwrap();
+        let login = write_exchange(&dir.path().join("login.ron"), "login");
+        let complete = std::fs::read(dir.path().join("login.ron")).unwrap();
+        let staging = dir.path().join(STAGING_DIR);
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(staging.join("login.ron"), &complete[..complete.len() / 2]).unwrap();
+
+        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+
+        let expected =
+            Exchange::with_headers("login", HeaderMap::new().into(), HeaderMap::new().into());
+        assert_eq!(matcher.matches(login), Some(&expected));
     }
 }
