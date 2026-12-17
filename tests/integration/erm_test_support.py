@@ -26,14 +26,16 @@ type Log = str
 type RawResponse = tuple[StatusCode, HTTPMessage, bytes]
 
 
-def wait_for[T](predicate: Callable[[], T], detail: str, timeout: float = TIMEOUT) -> T:
+def wait_for[T](
+    predicate: Callable[[], T], timeout_message: str, timeout: float = TIMEOUT
+) -> T:
     deadline = time.monotonic() + timeout
     while True:
         result = predicate()
         if result:
             return result
         if time.monotonic() >= deadline:
-            raise AssertionError(detail)
+            raise AssertionError(timeout_message)
         time.sleep(0.02)
 
 
