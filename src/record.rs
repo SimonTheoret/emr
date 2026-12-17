@@ -8,7 +8,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use reqwest::{Client, ClientBuilder};
+use reqwest::{Client, ClientBuilder, redirect::Policy};
 use tokio::{
     select,
     sync::oneshot::{self, channel, error::RecvError},
@@ -55,9 +55,18 @@ pub enum RecordingStopped {
 
 #[instrument(skip_all)]
 pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), RecordingStopped> {
+    let max_redirects = args.max_redirects;
     let client = ClientBuilder::new()
         .use_rustls_tls()
         .user_agent("erm")
+        .redirect(Policy::custom(move |attempt| {
+            if attempt.previous().len() > max_redirects {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .referer(false)
         .build()
         .expect("record client init error");
     let redaction = args.redaction.into_redactions().expect("invalid redaction");

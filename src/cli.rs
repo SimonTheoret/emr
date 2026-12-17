@@ -77,6 +77,9 @@ pub enum Mode {
 pub struct RecordArgs {
     #[arg(short = 'D', long, value_parser = parse_destination)]
     pub destination: UrlIR,
+    /// Upstream redirects to follow before returning the 3xx to the client.
+    #[arg(long, value_name = "HOPS", default_value_t = 10)]
+    pub max_redirects: usize,
     #[command(flatten)]
     pub redaction: RedactionArgs,
 }
@@ -332,6 +335,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_max_redirects_with_a_default_of_10() {
+        assert_eq!(record_args([]).unwrap().max_redirects, 10);
+        assert_eq!(
+            record_args(["--max-redirects", "3"]).unwrap().max_redirects,
+            3
+        );
+    }
+
+    #[test]
     fn replay_rejects_record_only_options() {
         for extra in [
             ["--ignore-header", "x-api-key"],
@@ -347,6 +359,7 @@ mod tests {
             ["-r", "api_key=x"],
             ["-R", "key=x"],
             ["--destination", "http://example.test"],
+            ["--max-redirects", "1"],
         ] {
             let error =
                 Args::try_parse_from(["erm", "replay"].into_iter().chain(extra)).unwrap_err();
