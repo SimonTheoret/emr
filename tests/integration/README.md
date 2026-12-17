@@ -7,7 +7,7 @@ Run the CI process check against the Nix package on x86-64 Linux. Use
 nix build --no-link --print-build-logs .#checks.x86_64-linux.process-integration
 ```
 
-These commands run the suite against a local debug build.
+These commands run the suite against a local debug build. `nix develop` provides Python 3.15.
 
 ```sh
 cargo build --locked --all-features

@@ -134,6 +134,7 @@
               actionlint
               cargo-outdated
               sccache
+              python315
             ]);
 
             RUSTC_WRAPPER = "sccache";
@@ -145,7 +146,7 @@
             process-integration =
               pkgs.runCommand "erm-process-integration"
                 {
-                  nativeBuildInputs = [ pkgs.python3 ];
+                  nativeBuildInputs = [ pkgs.python315 ];
                   ERM_BINARY = pkgs.lib.getExe erm;
                   SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
                 }
