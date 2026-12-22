@@ -95,7 +95,8 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
 
     // Connections can outlive `serve` while they drop their response bodies, whose
     // recorders keep the writer running until the last exchange is queued.
-    spawn_blocking(move || writer.wait())
+    let span = Span::current();
+    spawn_blocking(move || span.in_scope(|| writer.wait()))
         .await
         .expect("the writer wait task panicked");
     match stopped.try_recv() {
