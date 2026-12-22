@@ -112,7 +112,7 @@ mod tests {
                 HeaderMap::new().into(),
             )
         };
-        let recorder = FSRecorder::new(
+        let (recorder, writer) = FSRecorder::new(
             dir.path(),
             Format::Ron,
             Redactions::new(vec![], vec![], vec![]).unwrap(),
@@ -121,7 +121,8 @@ mod tests {
         .unwrap();
 
         recorder.save(exchange()).unwrap();
-        recorder.close();
+        drop(recorder);
+        writer.wait();
 
         let files: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()

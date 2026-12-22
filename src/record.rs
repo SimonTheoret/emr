@@ -12,6 +12,7 @@ use reqwest::{Client, ClientBuilder, redirect::Policy};
 use tokio::{
     select,
     sync::oneshot::{self, error::RecvError},
+    task::spawn_blocking,
 };
 
 use crate::{
@@ -70,22 +71,20 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
         .expect("record client init error");
     let redaction = args.redaction.into_redactions().expect("invalid redaction");
     let (stopped_tx, stopped) = oneshot::channel();
-    let storage = Arc::new(
-        FSRecorder::new(
-            &common.mock_dir,
-            common.format.into(),
-            redaction,
-            stopped_tx,
-        )
-        .map_err(RecordingStopped::StorageInit)?,
-    );
+    let (storage, writer) = FSRecorder::new(
+        &common.mock_dir,
+        common.format.into(),
+        redaction,
+        stopped_tx,
+    )
+    .map_err(RecordingStopped::StorageInit)?;
     let state = RecordingState {
         client,
         destination: args.destination,
-        storage,
+        storage: Arc::new(storage),
     };
     select! {
-        () = serve(common.port, state.clone(), record_request) => {}
+        () = serve(common.port, state, record_request) => {}
         report = stopped => {
             return Err(match report {
                 Ok(failure) => RecordingStopped::WriteFailed(failure),
@@ -94,9 +93,11 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
         }
     }
 
-    if let Some(store) = Arc::into_inner(state.storage) {
-        store.close()
-    }
+    // Connections can outlive `serve` while they drop their response bodies, whose
+    // recorders keep the writer running until the last exchange is queued.
+    spawn_blocking(move || writer.wait())
+        .await
+        .expect("the writer wait task panicked");
     Ok(())
 }
 
@@ -211,7 +212,9 @@ mod tests {
             client: Client::new(),
             destination: upstream.parse().unwrap(),
             storage: Arc::new(
-                FSRecorder::new(dir.path(), Format::Ron, redactions, oneshot::channel().0).unwrap(),
+                FSRecorder::new(dir.path(), Format::Ron, redactions, oneshot::channel().0)
+                    .unwrap()
+                    .0,
             ),
         };
         let erm = serve_on_loopback(
