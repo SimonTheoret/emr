@@ -125,13 +125,6 @@ async fn forward_request(
         .await?)
 }
 
-/// RFC 9110 §6.4.1: responses to HEAD, and 1xx, 204 and 304 responses, have no content.
-fn response_has_content(method: MethodIR, status: StatusCode) -> bool {
-    method != MethodIR::Head
-        && !status.is_informational()
-        && !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED)
-}
-
 #[instrument(skip_all)]
 async fn record_request(
     State(app_state): State<RecordingState>,
@@ -145,33 +138,28 @@ async fn record_request(
     let storage = app_state.storage.clone();
     let erm_req = ERMRequest::from_request(req).await?;
     let id = erm_req.id.clone();
-    let method = erm_req.method.clone();
     let start = Instant::now();
     let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
     let delay = Instant::now() - start;
-    let (tx, rx) = channel::<FinalResponse>();
-    let save_exchange = async move {
-        let req = erm_req;
-        let rep_r = rx.await;
-        match rep_r {
-            Ok(rep) => {
-                let ex = Exchange::new((req, delay).into(), rep, id);
-                if let Err(e) = storage.save(ex) {
-                    error!("Error with exchange when saving: {e}");
-                }
-            }
-            Err(e) => {
-                error!("Error with exchange: {e}");
-                panic!("{:?}", e);
-            }
+    let response_status = rep.status();
+    // Axum and Hyper can send these responses without polling a body.
+    let completes_at_headers = matches!(erm_req.method, MethodIR::Head)
+        || response_status.is_informational()
+        || matches!(
+            response_status,
+            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+        );
+    let save_exchange = move |response| {
+        let exchange = Exchange::new((erm_req, delay).into(), response, id);
+        if let Err(error) = storage.save(exchange) {
+            error!("Error with exchange when saving: {error}");
         }
     };
-    spawn(save_exchange.in_current_span());
 
     let url: UrlIR = rep.url().clone().into();
     let version: VersionIR = rep.version().into();
     let headers: HeadersIR = rep.headers().clone().into();
-    let status: ir::StatusCodeIR = rep.status().into();
+    let status: ir::StatusCodeIR = response_status.into();
 
     let parts_final = ERMResponseParts {
         url: url.clone(),
@@ -183,16 +171,29 @@ async fn record_request(
         parts: parts_final,
         body: vec![],
     };
-    let body = if response_has_content(method, rep.status()) {
+    let body = if completes_at_headers {
+        save_exchange(partial_final);
+        None
+    } else {
+        let (tx, rx) = channel::<FinalResponse>();
+        spawn(
+            async move {
+                match rx.await {
+                    Ok(response) => save_exchange(response),
+                    Err(e) => {
+                        error!("Error with exchange: {e}");
+                        panic!("{:?}", e);
+                    }
+                }
+            }
+            .in_current_span(),
+        );
         Some(BodyStreamWithAcc {
             stream: Box::pin(rep.bytes_stream()),
             acc: partial_final,
             chan: tx,
             last_frame: None,
         })
-    } else {
-        let _ = tx.send(partial_final);
-        None
     };
     Ok(ERMResponseWithAcc {
         body,
@@ -211,7 +212,11 @@ mod tests {
         ir::Id,
         storage::{FSMatcher, Matcher, Redactions},
     };
-    use axum::{Router, extract::Path, routing::any};
+    use axum::{
+        Router,
+        extract::Path,
+        routing::{any, get},
+    };
     use http::Method;
     use std::time::Duration;
     use tempfile::TempDir;
@@ -230,13 +235,14 @@ mod tests {
 
     #[tokio::test]
     async fn records_responses_without_content() {
-        let upstream = serve_on_loopback(Router::new().route(
-            "/{status}",
-            any(|Path(status): Path<u16>| async move {
-                (StatusCode::from_u16(status).unwrap(), "hello")
-            }),
-        ))
-        .await;
+        let upstream =
+            serve_on_loopback(Router::new().route("/empty", get(|| async { "" })).route(
+                "/{status}",
+                any(|Path(status): Path<u16>| async move {
+                    (StatusCode::from_u16(status).unwrap(), "hello")
+                }),
+            ))
+            .await;
         let dir = TempDir::new().unwrap();
         let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
         let state = RecordingState {
@@ -254,26 +260,34 @@ mod tests {
         .await;
 
         let cases = [
-            ("get-200", Method::GET, 200, "hello"),
-            ("head-200", Method::HEAD, 200, ""),
-            ("get-204", Method::GET, 204, ""),
-            ("get-304", Method::GET, 304, ""),
+            ("get-200", Method::GET, "200", 200, "hello"),
+            ("empty-200", Method::GET, "empty", 200, ""),
+            ("head-200", Method::HEAD, "200", 200, ""),
+            ("get-204", Method::GET, "204", 204, ""),
+            ("get-304", Method::GET, "304", 304, ""),
         ];
         let client = Client::new();
-        for (id, method, status, _) in &cases {
+        for (id, method, path, status, body) in &cases {
             let response = client
-                .request(method.clone(), format!("{erm}{status}"))
+                .request(method.clone(), format!("{erm}{path}"))
                 .header("x-erm-id", *id)
                 .send()
                 .await
                 .unwrap();
             assert_eq!(response.status(), *status);
-            assert!(
-                response
-                    .headers()
-                    .get(http::header::CONTENT_LENGTH)
-                    .is_none_or(|length| length != "0"),
-                "{id} claims a zero-length representation"
+            if *method == Method::HEAD || matches!(*status, 204 | 304) {
+                assert!(
+                    response
+                        .headers()
+                        .get(http::header::CONTENT_LENGTH)
+                        .is_none_or(|length| length != "0"),
+                    "{id} claims a zero-length representation"
+                );
+            }
+            assert_eq!(
+                response.bytes().await.unwrap().as_ref(),
+                body.as_bytes(),
+                "{id}"
             );
         }
 
@@ -288,7 +302,7 @@ mod tests {
             sleep(Duration::from_millis(50)).await;
             matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
         }
-        for (id, _, status, body) in cases {
+        for (id, _, _, status, body) in cases {
             let exchange = matcher
                 .matches(erm_id(id))
                 .unwrap_or_else(|| panic!("{id} was not recorded"));
