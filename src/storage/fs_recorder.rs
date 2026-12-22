@@ -17,7 +17,7 @@ pub struct FSRecorder {
 }
 
 /// The thread writing queued exchanges to the mock dir.
-/// It stops once every `FSRecorder` is dropped and the queue is written.
+/// It stops at the first failed write, or once the `FSRecorder` is dropped and its queue is written.
 pub struct FSWriter(JoinHandle<()>);
 
 impl FSWriter {
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_discards_staged_leftovers_and_close_leaves_only_mocks() {
+    fn startup_discards_staged_leftovers_and_the_writer_leaves_only_mocks() {
         let dir = TempDir::new().unwrap();
         let leftover = dir.path().join(STAGING_DIR);
         std::fs::create_dir(&leftover).unwrap();
