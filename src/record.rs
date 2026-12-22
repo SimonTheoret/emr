@@ -322,4 +322,39 @@ mod tests {
         let exchange = matcher.matches(erm_id("aborted")).unwrap();
         assert_eq!(recorded_body(exchange), b"partial");
     }
+
+    #[tokio::test]
+    async fn records_the_received_part_when_the_client_disconnects() {
+        const TICKS: usize = 40;
+        let tick = |i: usize| bytes::Bytes::from(format!("tick{i} "));
+        let (erm, dir) = record_in_front_of(Router::new().route(
+            "/slow",
+            get(move || async move {
+                let ticks = stream::iter(0..TICKS).then(move |i| async move {
+                    sleep(Duration::from_millis(50)).await;
+                    Ok::<_, std::io::Error>(tick(i))
+                });
+                axum::body::Body::from_stream(ticks)
+            }),
+        ))
+        .await;
+
+        let mut response = Client::new()
+            .get(format!("{erm}slow"))
+            .header("x-erm-id", "disconnected")
+            .send()
+            .await
+            .unwrap();
+        let first = response.chunk().await.unwrap().unwrap();
+        drop(response);
+
+        let matcher = wait_for_exchanges(&dir, &["disconnected"]).await;
+        let body = recorded_body(matcher.matches(erm_id("disconnected")).unwrap());
+        let full: Vec<u8> = (0..TICKS).flat_map(|i| tick(i).to_vec()).collect();
+        assert!(body.starts_with(&first), "{body:?}");
+        assert!(
+            body.len() < full.len(),
+            "the client's disconnect went unnoticed"
+        );
+    }
 }
