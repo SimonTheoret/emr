@@ -2,11 +2,22 @@ import random
 import string
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from erm_test_support import FORMATS, erm, request, upstream, wait_for
+from erm_test_support import (
+    FORMATS,
+    ErmProcess,
+    ProcessSteps,
+    erm,
+    request,
+    run_scenario,
+    upstream,
+    wait_for,
+)
 
 
 SEEDS_AND_BODY_SIZES = ((0, 1), (1, 257), (42, 4097), (4294967295, 65537))
@@ -73,17 +84,34 @@ class RecordReplayTest(unittest.TestCase):
             identifier = "binary-response"
             fixture = mocks / f"{identifier}.{recording_format}"
             format_args = ("--format", recording_format)
-            with upstream(BinaryResponse) as destination:
-                with erm(
-                    "record", mocks, "--destination", destination, *format_args
-                ) as recorder:
-                    self.assert_exchange(recorder.port, identifier, expected)
-                    wait_for(fixture.is_file, f"{fixture.name} was never published")
-                    self.assertEqual(recorder.stop(), 0, recorder.logs())
 
-            with erm("replay", mocks, *format_args) as replayer:
-                self.assert_exchange(replayer.port, identifier, expected)
-                self.assertEqual(replayer.stop(), 0, replayer.logs())
+            @contextmanager
+            def launch_recorder() -> Iterator[ErmProcess]:
+                with (
+                    upstream(BinaryResponse) as destination,
+                    erm(
+                        "record", mocks, "--destination", destination, *format_args
+                    ) as recorder,
+                ):
+                    yield recorder
+
+            def check_response(process: ErmProcess) -> None:
+                self.assert_exchange(process.port, identifier, expected)
+
+            def check_fixture(_: ErmProcess) -> None:
+                wait_for(fixture.is_file, f"{fixture.name} was never published")
+
+            run_scenario(
+                record=ProcessSteps(
+                    launch=launch_recorder,
+                    requests=check_response,
+                    post_requests=check_fixture,
+                ),
+                replay=ProcessSteps(
+                    launch=lambda: erm("replay", mocks, *format_args),
+                    requests=check_response,
+                ),
+            )
 
     def assert_exchange(
         self, port: int, identifier: str, expected: GeneratedResponse

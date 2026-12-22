@@ -16,6 +16,17 @@ ERM_BINARY=target/debug/erm python3 -m unittest discover -v -s tests/integration
 
 The suite uses the real ERM executable, loopback HTTP, and private temporary directories.
 
+Use `run_scenario(setup=..., record=..., replay=..., teardown=...)` to compose a
+test. Setup receives an `ExitStack` for test resources. Teardown runs before
+those resources close, including when a step fails.
+
+A phase (`record` or `replay`) is any callable, or a `ProcessSteps` that runs
+`launch`, `post_launch`, `requests`, `post_requests`, `stop`, and `post_stop` in
+order. Only `launch` is required: it creates a context manager such as
+`erm(...)`, and the other steps receive its process handle. The context closes
+before `post_stop`, and the process logs remain available to that hook. See
+`test_record_replay.py`.
+
 `nix build .#checks.<system>.python-lint` runs ruff and ty on every Python script.
 
 | Coverage plan | Observable result |

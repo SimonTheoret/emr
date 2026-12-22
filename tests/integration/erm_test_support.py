@@ -10,8 +10,8 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -81,8 +81,11 @@ class ErmProcess:
     port: Port
     process: subprocess.Popen[bytes]
     log_path: Path
+    _closed_logs: Log | None = field(default=None, init=False, repr=False)
 
     def logs(self) -> Log:
+        if self._closed_logs is not None:
+            return self._closed_logs
         return self.log_path.read_text(errors="replace")
 
     def stop(self, signum: int = signal.SIGTERM) -> ExitStatus:
@@ -156,3 +159,53 @@ def erm(
             raise
         else:
             child.cleanup(check_exit=ready and check_exit)
+        finally:
+            child._closed_logs = child.logs()
+
+
+type ProcessStep = Callable[[ErmProcess], None]
+type Phase = Callable[[], None]
+
+
+@dataclass(frozen=True)
+class ProcessSteps:
+    """A scenario phase around the ERM process that `launch` starts."""
+
+    launch: Callable[[], AbstractContextManager[ErmProcess]]
+    post_launch: ProcessStep | None = None
+    requests: ProcessStep | None = None
+    post_requests: ProcessStep | None = None
+    stop: ProcessStep | None = None
+    post_stop: ProcessStep | None = None
+
+    def __call__(self) -> None:
+        with self.launch() as process:
+            for step in (
+                self.post_launch,
+                self.requests,
+                self.post_requests,
+                self.stop,
+            ):
+                if step is not None:
+                    step(process)
+        if self.post_stop is not None:
+            self.post_stop(process)
+
+
+def run_scenario(
+    *,
+    setup: Callable[[ExitStack], None] | None = None,
+    record: Phase | None = None,
+    replay: Phase | None = None,
+    teardown: Callable[[], None] | None = None,
+) -> None:
+    with ExitStack() as resources:
+        try:
+            if setup is not None:
+                setup(resources)
+            for phase in (record, replay):
+                if phase is not None:
+                    phase()
+        finally:
+            if teardown is not None:
+                teardown()
