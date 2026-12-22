@@ -129,13 +129,15 @@ impl BodyStreamWithDelayIR {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::{FutureExt, stream::BoxStream};
     use std::{io, sync::mpsc};
 
     type Item = Result<Bytes, io::Error>;
-    /// Name, upstream items, polls before the drop, expected frames, expected end.
+    type Upstream = BoxStream<'static, Item>;
+    /// Name, upstream body, polls before the drop, expected frames, expected end.
     type Case = (
         &'static str,
-        Vec<Item>,
+        Upstream,
         usize,
         &'static [&'static str],
         BodyEnd,
@@ -145,18 +147,17 @@ mod tests {
         Ok(Bytes::from_static(text.as_bytes()))
     }
 
-    fn failure() -> Item {
-        Err(io::Error::other("upstream died"))
+    fn upstream(items: Vec<Item>) -> Upstream {
+        stream::iter(items).boxed()
     }
 
     /// Polls the body `polls` times, drops it, and returns what `on_end` received.
-    async fn drop_after(items: Vec<Item>, polls: usize) -> (Vec<Vec<u8>>, BodyEnd) {
+    fn drop_after(upstream: Upstream, polls: usize) -> (Vec<Vec<u8>>, BodyEnd) {
         let (tx, rx) = mpsc::channel();
-        let mut body = BodyStreamWithAcc::new(stream::iter(items), move |frames, end| {
-            tx.send((frames, end)).unwrap()
-        });
+        let mut body =
+            BodyStreamWithAcc::new(upstream, move |frames, end| tx.send((frames, end)).unwrap());
         for _ in 0..polls {
-            body.next().await;
+            body.next().now_or_never();
         }
         drop(body);
         let (frames, end) = rx.try_recv().expect("on_end runs on drop");
@@ -164,27 +165,36 @@ mod tests {
         (contents, end)
     }
 
-    #[tokio::test]
-    async fn dropping_the_body_reports_how_far_it_was_read() {
-        let ab = || vec![frame("a"), frame("b")];
-        let a_fail = || vec![frame("a"), failure()];
-        let cases: [Case; 6] = [
+    #[test]
+    fn dropping_the_body_reports_how_far_it_was_read() {
+        let ab = || upstream(vec![frame("a"), frame("b")]);
+        let a_fail = || upstream(vec![frame("a"), Err(io::Error::other("upstream died"))]);
+        let pending = || stream::pending().boxed();
+        let cases: [Case; 7] = [
             ("never polled", ab(), 0, &[], BodyEnd::Unread),
-            ("empty", vec![], 1, &[], BodyEnd::Complete),
+            ("waiting on upstream", pending(), 1, &[], BodyEnd::Partial),
+            ("empty", upstream(vec![]), 1, &[], BodyEnd::Complete),
             ("read to the end", ab(), 3, &["a", "b"], BodyEnd::Complete),
             ("dropped midway", ab(), 1, &["a"], BodyEnd::Partial),
             ("failed", a_fail(), 2, &["a"], BodyEnd::Failed),
-            (
-                "polled past a failure",
-                a_fail(),
-                3,
-                &["a"],
-                BodyEnd::Failed,
-            ),
+            ("failed then polled", a_fail(), 3, &["a"], BodyEnd::Failed),
         ];
-        for (name, items, polls, frames, end) in cases {
+        for (name, upstream, polls, frames, end) in cases {
             let expected: Vec<Vec<u8>> = frames.iter().map(|f| f.as_bytes().to_vec()).collect();
-            assert_eq!(drop_after(items, polls).await, (expected, end), "{name}");
+            assert_eq!(drop_after(upstream, polls), (expected, end), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_partial_and_failed_bodies_are_abrupt() {
+        let cases = [
+            (BodyEnd::Unread, false),
+            (BodyEnd::Partial, true),
+            (BodyEnd::Failed, true),
+            (BodyEnd::Complete, false),
+        ];
+        for (end, abrupt) in cases {
+            assert_eq!(end.is_abrupt(), abrupt, "{end:?}");
         }
     }
 }
