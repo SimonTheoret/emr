@@ -229,20 +229,9 @@ mod tests {
         format!("http://{addr}/")
     }
 
-    fn erm_id(id: &str) -> Id {
-        Id::parse(id.as_bytes()).unwrap()
-    }
-
-    #[tokio::test]
-    async fn records_responses_without_content() {
-        let upstream =
-            serve_on_loopback(Router::new().route("/empty", get(|| async { "" })).route(
-                "/{status}",
-                any(|Path(status): Path<u16>| async move {
-                    (StatusCode::from_u16(status).unwrap(), "hello")
-                }),
-            ))
-            .await;
+    /// Serves `record_request` in front of `upstream`; returns its URL and the mock dir.
+    async fn record_in_front_of(upstream: Router) -> (String, TempDir) {
+        let upstream = serve_on_loopback(upstream).await;
         let dir = TempDir::new().unwrap();
         let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
         let state = RecordingState {
@@ -258,6 +247,44 @@ mod tests {
                 .with_state(state),
         )
         .await;
+        (erm, dir)
+    }
+
+    /// Waits for the writer thread to save every id, then returns a matcher over the mock dir.
+    async fn wait_for_exchanges(dir: &TempDir, ids: &[&str]) -> FSMatcher {
+        for _ in 0..40 {
+            let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
+            if ids.iter().all(|id| matcher.matches(erm_id(id)).is_some()) {
+                return matcher;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{ids:?} were not all recorded");
+    }
+
+    fn erm_id(id: &str) -> Id {
+        Id::parse(id.as_bytes()).unwrap()
+    }
+
+    fn recorded_body(exchange: &Exchange) -> Vec<u8> {
+        exchange
+            .response
+            .body
+            .iter()
+            .flat_map(|frame| frame.content.as_ref().to_vec())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn records_responses_without_content() {
+        let (erm, dir) =
+            record_in_front_of(Router::new().route("/empty", get(|| async { "" })).route(
+                "/{status}",
+                any(|Path(status): Path<u16>| async move {
+                    (StatusCode::from_u16(status).unwrap(), "hello")
+                }),
+            ))
+            .await;
 
         let cases = [
             ("get-200", Method::GET, "200", 200, "hello"),
@@ -291,29 +318,12 @@ mod tests {
             );
         }
 
-        let mut matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
-        for _ in 0..40 {
-            if cases
-                .iter()
-                .all(|(id, ..)| matcher.matches(erm_id(id)).is_some())
-            {
-                break;
-            }
-            sleep(Duration::from_millis(50)).await;
-            matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
-        }
+        let ids: Vec<&str> = cases.iter().map(|(id, ..)| *id).collect();
+        let matcher = wait_for_exchanges(&dir, &ids).await;
         for (id, _, _, status, body) in cases {
-            let exchange = matcher
-                .matches(erm_id(id))
-                .unwrap_or_else(|| panic!("{id} was not recorded"));
+            let exchange = matcher.matches(erm_id(id)).unwrap();
             assert_eq!(StatusCode::from(exchange.response.parts.status), status);
-            let recorded_body: Vec<u8> = exchange
-                .response
-                .body
-                .iter()
-                .flat_map(|frame| frame.content.as_ref().to_vec())
-                .collect();
-            assert_eq!(recorded_body, body.as_bytes());
+            assert_eq!(recorded_body(exchange), body.as_bytes(), "{id}");
         }
     }
 }
