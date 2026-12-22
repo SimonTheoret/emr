@@ -190,9 +190,10 @@ mod tests {
     };
     use futures::{StreamExt, stream};
     use http::Method;
-    use std::time::Duration;
+    use std::{sync::Mutex, time::Duration};
     use tempfile::TempDir;
     use tokio::{net::TcpListener, spawn, time::sleep};
+    use tracing::subscriber::{DefaultGuard, set_default};
 
     async fn serve_on_loopback(app: Router) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -234,6 +235,42 @@ mod tests {
         panic!("{ids:?} were not all recorded");
     }
 
+    /// Text logged by a subscriber writing into it.
+    #[derive(Clone, Default)]
+    struct Logs(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logs {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Captures the events logged on this thread, which runs every task of a `tokio::test`.
+    fn capture_logs() -> (Logs, DefaultGuard) {
+        let logs = Logs::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        (logs, set_default(subscriber))
+    }
+
+    /// Returns the captured lines that warn about an abrupt body.
+    fn abrupt_body_warnings(logs: &Logs) -> Vec<String> {
+        String::from_utf8(logs.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("ended abruptly"))
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn erm_id(id: &str) -> Id {
         Id::parse(id.as_bytes()).unwrap()
     }
@@ -249,6 +286,7 @@ mod tests {
 
     #[tokio::test]
     async fn records_responses_without_content() {
+        let (logs, _guard) = capture_logs();
         let (erm, dir) =
             record_in_front_of(Router::new().route("/empty", get(|| async { "" })).route(
                 "/{status}",
@@ -297,10 +335,12 @@ mod tests {
             assert_eq!(StatusCode::from(exchange.response.parts.status), status);
             assert_eq!(recorded_body(exchange), body.as_bytes(), "{id}");
         }
+        assert_eq!(abrupt_body_warnings(&logs), Vec::<String>::new());
     }
 
     #[tokio::test]
     async fn records_the_received_part_of_an_aborted_body() {
+        let (logs, _guard) = capture_logs();
         let (erm, dir) = record_in_front_of(Router::new().route(
             "/abort",
             get(|| async {
@@ -327,6 +367,12 @@ mod tests {
         let matcher = wait_for_exchanges(&dir, &["aborted"]).await;
         let exchange = matcher.matches(erm_id("aborted")).unwrap();
         assert_eq!(recorded_body(exchange), b"partial");
+        let warnings = abrupt_body_warnings(&logs);
+        assert!(
+            matches!(&warnings[..], [line] if line.contains("WARN record_request:")
+                && line.contains(r#"exchange "aborted" ended abruptly (Failed)"#)),
+            "{warnings:?}"
+        );
     }
 
     #[tokio::test]
