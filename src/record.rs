@@ -1,7 +1,7 @@
 use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
-use tracing::{Instrument, error, instrument};
+use tracing::{Span, error, instrument};
 
 use axum::{
     extract::{Request, State},
@@ -11,15 +11,14 @@ use axum::{
 use reqwest::{Client, ClientBuilder, redirect::Policy};
 use tokio::{
     select,
-    sync::oneshot::{self, channel, error::RecvError},
-    task::spawn,
+    sync::oneshot::{self, error::RecvError},
 };
 
 use crate::{
     cli::{CommonArgs, RecordArgs},
     ir::{
         self, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc, Exchange,
-        FinalResponse, HeadersIR, MethodIR, RequestError, UrlIR, VersionIR,
+        FinalResponse, HeadersIR, RequestError, UrlIR, VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
@@ -141,60 +140,26 @@ async fn record_request(
     let start = Instant::now();
     let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
     let delay = Instant::now() - start;
-    let response_status = rep.status();
-    // Axum and Hyper can send these responses without polling a body.
-    let completes_at_headers = matches!(erm_req.method, MethodIR::Head)
-        || response_status.is_informational()
-        || matches!(
-            response_status,
-            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
-        );
-    let save_exchange = move |response| {
-        let exchange = Exchange::new((erm_req, delay).into(), response, id);
-        if let Err(error) = storage.save(exchange) {
-            error!("Error with exchange when saving: {error}");
-        }
-    };
-
     let url: UrlIR = rep.url().clone().into();
     let version: VersionIR = rep.version().into();
     let headers: HeadersIR = rep.headers().clone().into();
-    let status: ir::StatusCodeIR = response_status.into();
-
-    let parts_final = ERMResponseParts {
+    let status: ir::StatusCodeIR = rep.status().into();
+    let parts = ERMResponseParts {
         url: url.clone(),
         version,
         headers: headers.clone(),
         status,
     };
-    let partial_final = FinalResponse {
-        parts: parts_final,
-        body: vec![],
+    let span = Span::current();
+    let save_exchange = move |body| {
+        let _entered = span.enter();
+        let response = FinalResponse { parts, body };
+        let exchange = Exchange::new((erm_req, delay).into(), response, id);
+        if let Err(error) = storage.save(exchange) {
+            error!("Error with exchange when saving: {error}");
+        }
     };
-    let body = if completes_at_headers {
-        save_exchange(partial_final);
-        None
-    } else {
-        let (tx, rx) = channel::<FinalResponse>();
-        spawn(
-            async move {
-                match rx.await {
-                    Ok(response) => save_exchange(response),
-                    Err(e) => {
-                        error!("Error with exchange: {e}");
-                        panic!("{:?}", e);
-                    }
-                }
-            }
-            .in_current_span(),
-        );
-        Some(BodyStreamWithAcc {
-            stream: Box::pin(rep.bytes_stream()),
-            acc: partial_final,
-            chan: tx,
-            last_frame: None,
-        })
-    };
+    let body = BodyStreamWithAcc::new(rep.bytes_stream(), save_exchange);
     Ok(ERMResponseWithAcc {
         body,
         url,
@@ -217,10 +182,11 @@ mod tests {
         extract::Path,
         routing::{any, get},
     };
+    use futures::{StreamExt, stream};
     use http::Method;
     use std::time::Duration;
     use tempfile::TempDir;
-    use tokio::{net::TcpListener, time::sleep};
+    use tokio::{net::TcpListener, spawn, time::sleep};
 
     async fn serve_on_loopback(app: Router) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -325,5 +291,35 @@ mod tests {
             assert_eq!(StatusCode::from(exchange.response.parts.status), status);
             assert_eq!(recorded_body(exchange), body.as_bytes(), "{id}");
         }
+    }
+
+    #[tokio::test]
+    async fn records_the_received_part_of_an_aborted_body() {
+        let (erm, dir) = record_in_front_of(Router::new().route(
+            "/abort",
+            get(|| async {
+                let first = stream::once(async {
+                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"partial"))
+                });
+                let failure = stream::once(async {
+                    sleep(Duration::from_millis(50)).await;
+                    Err(std::io::Error::other("upstream died"))
+                });
+                axum::body::Body::from_stream(first.chain(failure))
+            }),
+        ))
+        .await;
+
+        let response = Client::new()
+            .get(format!("{erm}abort"))
+            .header("x-erm-id", "aborted")
+            .send()
+            .await
+            .unwrap();
+        assert!(response.bytes().await.is_err());
+
+        let matcher = wait_for_exchanges(&dir, &["aborted"]).await;
+        let exchange = matcher.matches(erm_id("aborted")).unwrap();
+        assert_eq!(recorded_body(exchange), b"partial");
     }
 }

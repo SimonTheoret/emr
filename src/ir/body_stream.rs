@@ -1,6 +1,6 @@
 use std::{
     convert::Infallible,
-    mem::swap,
+    mem::take,
     option::Option,
     pin::Pin,
     task::{Context, Poll},
@@ -10,24 +10,42 @@ use std::{
 use bytes::Bytes;
 use futures::{Stream, StreamExt, stream};
 use thiserror::Error;
-use tokio::{
-    sync::oneshot::{Sender, channel},
-    time::sleep,
-};
+use tokio::time::sleep;
 
-use super::{FinalResponse, TextOrBytes, TimedFrame};
+use super::{TextOrBytes, TimedFrame};
 
+type OnEnd = Box<dyn FnOnce(Vec<TimedFrame>) + Send>;
+
+/// Forwards an upstream body and records its frames.
+/// Hands the frames to `on_end` once dropped, whether or not the body was polled to its end.
 pub struct BodyStreamWithAcc<S> {
-    pub stream: Pin<Box<S>>,
-    pub acc: FinalResponse,
-    pub chan: Sender<FinalResponse>,
-    pub last_frame: Option<Instant>,
+    stream: Pin<Box<S>>,
+    frames: Vec<TimedFrame>,
+    last_frame: Option<Instant>,
+    on_end: Option<OnEnd>,
+}
+
+impl<S> BodyStreamWithAcc<S> {
+    pub fn new(stream: S, on_end: impl FnOnce(Vec<TimedFrame>) + Send + 'static) -> Self {
+        Self {
+            stream: Box::pin(stream),
+            frames: Vec::new(),
+            last_frame: None,
+            on_end: Some(Box::new(on_end)),
+        }
+    }
+}
+
+impl<S> Drop for BodyStreamWithAcc<S> {
+    fn drop(&mut self) {
+        if let Some(on_end) = self.on_end.take() {
+            on_end(take(&mut self.frames));
+        }
+    }
 }
 
 #[derive(Debug, Error)]
 pub enum StreamingResponseError {
-    #[error("channel unexpectedly closed during streaming")]
-    ChannelClosedError,
     #[error("error when streaming the response: {0}")]
     StreamError(String),
 }
@@ -48,21 +66,12 @@ impl<S: Stream<Item = Result<Bytes, reqwest::Error>>> Stream for BodyStreamWithA
                         content: TextOrBytes::from(b.clone()),
                         tslf: now - this.last_frame.unwrap_or(now),
                     };
-                    this.acc.body.push(tf);
+                    this.frames.push(tf);
                     this.last_frame = Some(now);
                     Poll::Ready(Some(Ok(b)))
                 }
             },
-            Poll::Ready(None) => {
-                // This is a bit of a hack...
-                let (mut new, _) = channel();
-                swap(&mut new, &mut this.chan);
-                let res = new.send(this.acc.clone());
-                match res {
-                    Ok(_) => Poll::Ready(None),
-                    Err(_) => Poll::Ready(Some(Err(StreamingResponseError::ChannelClosedError))),
-                }
-            }
+            Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         }
     }
