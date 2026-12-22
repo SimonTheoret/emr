@@ -3,6 +3,8 @@ import socket
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -10,8 +12,11 @@ from erm_test_support import LOOPBACK, TIMEOUT, Port, erm, upstream, wait_for
 
 TICKS = 50
 TICK_SECONDS = 0.05
-# Losing the exchange depends on a race inside ERM, so each signal gets several tries.
-ATTEMPTS = 3
+# Saving copies the request body while ERM stops serving, which widens the window
+# in which an exchange can be lost at shutdown.
+REQUEST_BODY = b"a" * (8 * 1024 * 1024)
+# A debug build under load takes seconds to write the large exchange.
+EXIT_TIMEOUT = 60
 
 
 def tick(index: int) -> bytes:
@@ -21,7 +26,8 @@ def tick(index: int) -> bytes:
 class SlowTicks(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def do_GET(self) -> None:
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
@@ -39,29 +45,31 @@ class SlowTicks(BaseHTTPRequestHandler):
         pass
 
 
-def start_stream(port: Port, identifier: str) -> socket.socket:
-    """Sends a GET through ERM and returns the connection once the first tick arrives."""
-    client = socket.create_connection((LOOPBACK, port), timeout=TIMEOUT)
-    client.sendall(
-        f"GET /ticks HTTP/1.1\r\nHost: {LOOPBACK}\r\nx-erm-id: {identifier}\r\n\r\n".encode()
-    )
-    received = b""
-    while tick(0) not in received:
-        data = client.recv(4096)
-        if not data:
-            raise AssertionError(
-                f"ERM closed the stream before {tick(0)!r}: {received!r}"
-            )
-        received += data
-    return client
+@contextmanager
+def stream_through(port: Port, identifier: str) -> Iterator[socket.socket]:
+    """Sends a POST through ERM, yields once the first tick arrives, then disconnects."""
+    with closing(socket.create_connection((LOOPBACK, port), timeout=TIMEOUT)) as client:
+        client.sendall(
+            f"POST /ticks HTTP/1.1\r\nHost: {LOOPBACK}\r\nx-erm-id: {identifier}\r\n"
+            f"Content-Length: {len(REQUEST_BODY)}\r\n\r\n".encode()
+            + REQUEST_BODY
+        )
+        received = b""
+        while tick(0) not in received:
+            data = client.recv(4096)
+            if not data:
+                raise AssertionError(
+                    f"ERM closed the stream before {tick(0)!r}: {received!r}"
+                )
+            received += data
+        yield client
 
 
 class GracefulShutdownTest(unittest.TestCase):
     def test_saves_a_stream_the_client_leaves_during_shutdown(self) -> None:
         for signum in (signal.SIGINT, signal.SIGTERM):
-            for attempt in range(ATTEMPTS):
-                with self.subTest(signal=signum.name, attempt=attempt):
-                    self.check_stream_left_during_shutdown(signum)
+            with self.subTest(signal=signum.name):
+                self.check_stream_left_during_shutdown(signum)
 
     def check_stream_left_during_shutdown(self, signum: signal.Signals) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -69,15 +77,14 @@ class GracefulShutdownTest(unittest.TestCase):
             fixture = mocks / "left.ron"
             with upstream(SlowTicks) as destination:
                 with erm("record", mocks, "--destination", destination) as recorder:
-                    client = start_stream(recorder.port, "left")
-                    recorder.process.send_signal(signum)
-                    wait_for(
-                        lambda: "Shutting down" in recorder.logs(),
-                        "ERM never started shutting down",
-                    )
-                    client.close()
+                    with stream_through(recorder.port, "left"):
+                        recorder.process.send_signal(signum)
+                        wait_for(
+                            lambda: "Shutting down" in recorder.logs(),
+                            "ERM never started shutting down",
+                        )
                     self.assertEqual(
-                        recorder.process.wait(timeout=TIMEOUT), 0, recorder.logs()
+                        recorder.process.wait(timeout=EXIT_TIMEOUT), 0, recorder.logs()
                     )
                     self.assertIn("ended abruptly (Partial)", recorder.logs())
 
@@ -87,3 +94,4 @@ class GracefulShutdownTest(unittest.TestCase):
             recorded = fixture.read_text()
             self.assertIn(tick(0).decode(), recorded)
             self.assertNotIn(tick(TICKS - 1).decode(), recorded)
+            self.assertFalse((mocks / ".erm-staging").exists())
