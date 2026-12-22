@@ -8,7 +8,15 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from erm_test_support import LOOPBACK, TIMEOUT, Port, erm, upstream, wait_for
+from erm_test_support import (
+    LOOPBACK,
+    TIMEOUT,
+    ErmProcess,
+    Port,
+    erm,
+    upstream,
+    wait_for,
+)
 
 TICKS = 50
 TICK_SECONDS = 0.05
@@ -65,6 +73,13 @@ def stream_through(port: Port, identifier: str) -> Iterator[socket.socket]:
         yield client
 
 
+def start_shutdown(recorder: ErmProcess, signum: signal.Signals) -> None:
+    recorder.process.send_signal(signum)
+    wait_for(
+        lambda: "Shutting down" in recorder.logs(), "ERM never started shutting down"
+    )
+
+
 class GracefulShutdownTest(unittest.TestCase):
     def test_saves_a_stream_the_client_leaves_during_shutdown(self) -> None:
         for signum in (signal.SIGINT, signal.SIGTERM):
@@ -78,11 +93,7 @@ class GracefulShutdownTest(unittest.TestCase):
             with upstream(SlowTicks) as destination:
                 with erm("record", mocks, "--destination", destination) as recorder:
                     with stream_through(recorder.port, "left"):
-                        recorder.process.send_signal(signum)
-                        wait_for(
-                            lambda: "Shutting down" in recorder.logs(),
-                            "ERM never started shutting down",
-                        )
+                        start_shutdown(recorder, signum)
                     self.assertEqual(
                         recorder.process.wait(timeout=EXIT_TIMEOUT), 0, recorder.logs()
                     )
@@ -95,3 +106,19 @@ class GracefulShutdownTest(unittest.TestCase):
             self.assertIn(tick(0).decode(), recorded)
             self.assertNotIn(tick(TICKS - 1).decode(), recorded)
             self.assertFalse((mocks / ".erm-staging").exists())
+
+    def test_fails_when_a_write_fails_during_shutdown(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            mocks = Path(temporary, "mocks")
+            with upstream(SlowTicks) as destination:
+                with erm(
+                    "record", mocks, "--destination", destination, check_exit=False
+                ) as recorder:
+                    with stream_through(recorder.port, "lost"):
+                        start_shutdown(recorder, signal.SIGINT)
+                        mocks.rename(Path(temporary, "moved"))
+                        mocks.write_text("")
+                    self.assertNotEqual(
+                        recorder.process.wait(timeout=EXIT_TIMEOUT), 0, recorder.logs()
+                    )
+                    self.assertIn("Error with exchange", recorder.logs())

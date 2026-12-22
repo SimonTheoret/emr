@@ -70,7 +70,7 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
         .build()
         .expect("record client init error");
     let redaction = args.redaction.into_redactions().expect("invalid redaction");
-    let (stopped_tx, stopped) = oneshot::channel();
+    let (stopped_tx, mut stopped) = oneshot::channel();
     let (storage, writer) = FSRecorder::new(
         &common.mock_dir,
         common.format.into(),
@@ -85,7 +85,7 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
     };
     select! {
         () = serve(common.port, state, record_request) => {}
-        report = stopped => {
+        report = &mut stopped => {
             return Err(match report {
                 Ok(failure) => RecordingStopped::WriteFailed(failure),
                 Err(closed) => RecordingStopped::WriterVanished(closed),
@@ -98,7 +98,10 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
     spawn_blocking(move || writer.wait())
         .await
         .expect("the writer wait task panicked");
-    Ok(())
+    match stopped.try_recv() {
+        Ok(failure) => Err(RecordingStopped::WriteFailed(failure)),
+        Err(_) => Ok(()),
+    }
 }
 
 #[derive(Clone)]

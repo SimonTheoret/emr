@@ -117,6 +117,7 @@ def erm(
     mock_dir: Path,
     *args: str,
     ready: bool = True,
+    check_exit: bool = True,
     env: dict[str, str] | None = None,
 ) -> Iterator[ErmProcess]:
     binary = Path(os.environ.get("ERM_BINARY", "target/debug/erm")).resolve()
@@ -152,4 +153,4 @@ def erm(
             error.add_note(f"ERM process log\n{child.logs()}")
             raise
         else:
-            child._cleanup(check_exit=ready)
+            child._cleanup(check_exit=ready and check_exit)
