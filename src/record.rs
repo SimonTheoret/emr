@@ -1,7 +1,7 @@
 use http::StatusCode;
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
-use tracing::{Span, error, instrument};
+use tracing::{Span, error, instrument, warn};
 
 use axum::{
     extract::{Request, State},
@@ -17,8 +17,8 @@ use tokio::{
 use crate::{
     cli::{CommonArgs, RecordArgs},
     ir::{
-        self, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc, Exchange,
-        FinalResponse, HeadersIR, RequestError, UrlIR, VersionIR,
+        self, BodyEnd, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc,
+        Exchange, FinalResponse, HeadersIR, RequestError, TimedFrame, UrlIR, VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
@@ -151,8 +151,14 @@ async fn record_request(
         status,
     };
     let span = Span::current();
-    let save_exchange = move |body| {
+    let save_exchange = move |body: Vec<TimedFrame>, end: BodyEnd| {
         let _entered = span.enter();
+        if end.is_abrupt() {
+            warn!(
+                "response body of exchange {id} ended abruptly ({end:?}); saving the {} frames received",
+                body.len()
+            );
+        }
         let response = FinalResponse { parts, body };
         let exchange = Exchange::new((erm_req, delay).into(), response, id);
         if let Err(error) = storage.save(exchange) {
