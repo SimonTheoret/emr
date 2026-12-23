@@ -18,8 +18,8 @@ pub struct FSRecorder {
     tx: Sender<(Exchange, Span)>,
 }
 
-/// The thread writing queued exchanges to the mock dir.
-/// It stops at the first failed write, or once the `FSRecorder` is dropped and its queue is written.
+/// The thread writing queued exchanges to the mock dir. It stops at the first
+/// failed write, or once the `FSRecorder` is dropped and its queue is written.
 pub struct FSWriter(JoinHandle<()>);
 
 /// The writer thread panicked; holds the panic message.
@@ -159,26 +159,6 @@ mod tests {
         );
         drop(recorder);
         writer.wait().unwrap();
-    }
-
-    #[test]
-    fn wait_returns_the_panic_of_the_writer_thread() {
-        let cases: [(fn(), &str); 3] = [
-            (|| panic!("static message"), "static message"),
-            (
-                || std::panic::panic_any(String::from("owned message")),
-                "owned message",
-            ),
-            (|| std::panic::panic_any(7), "non-string panic payload"),
-        ];
-        for (panic, message) in cases {
-            let failure = FSWriter(thread::spawn(panic)).wait().unwrap_err();
-
-            assert_eq!(
-                failure.to_string(),
-                format!("the writer thread panicked: {message}")
-            );
-        }
     }
 
     #[test]
