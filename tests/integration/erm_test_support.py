@@ -1,5 +1,7 @@
 """Run ERM and test upstreams on loopback."""
 
+from typing import Literal
+
 import os
 import signal
 import socket
@@ -44,13 +46,13 @@ def request(
     method: str,
     path: str,
     *,
-    ident: str | None = None,
+    x_erm_id: str | None = None,
     body: bytes | None = None,
     headers: dict[str, str] | None = None,
 ) -> RawResponse:
     headers = dict(headers or {})
-    if ident is not None:
-        headers["x-erm-id"] = ident
+    if x_erm_id is not None:
+        headers["x-erm-id"] = x_erm_id
     client = HTTPConnection(LOOPBACK, port, timeout=TIMEOUT)
     try:
         client.request(method, path, body=body, headers=headers)
@@ -88,7 +90,7 @@ class ErmProcess:
             self.process.send_signal(signum)
         return self.process.wait(timeout=TIMEOUT)
 
-    def _cleanup(self, *, check_exit: bool) -> None:
+    def cleanup(self, *, check_exit: bool) -> None:
         try:
             status = self.stop()
         except subprocess.TimeoutExpired as error:
@@ -100,7 +102,7 @@ class ErmProcess:
         if check_exit and status != 0:
             raise AssertionError(f"ERM exited with status {status}\n{self.logs()}")
 
-    def _is_ready(self) -> bool:
+    def is_ready(self) -> bool:
         if self.process.poll() is not None:
             raise AssertionError(
                 f"ERM exited with status {self.process.returncode} before readiness"
@@ -113,7 +115,7 @@ class ErmProcess:
 
 @contextmanager
 def erm(
-    mode: str,
+    mode: Literal["record", "replay"],
     mock_dir: Path,
     *args: str,
     ready: bool = True,
@@ -143,14 +145,14 @@ def erm(
         child = ErmProcess(port, process, log_path)
         try:
             if ready:
-                wait_for(child._is_ready, f"ERM did not become ready on port {port}")
+                wait_for(child.is_ready, f"ERM did not become ready on port {port}")
             yield child
         except BaseException as error:
             try:
-                child._cleanup(check_exit=False)
+                child.cleanup(check_exit=False)
             except AssertionError as cleanup_error:
                 error.add_note(str(cleanup_error))
-            error.add_note(f"ERM process log\n{child.logs()}")
+            error.add_note(f"ERM process log:\n{child.logs()}")
             raise
         else:
-            child._cleanup(check_exit=ready and check_exit)
+            child.cleanup(check_exit=ready and check_exit)

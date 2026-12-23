@@ -33,7 +33,7 @@ impl BodyEnd {
     }
 }
 
-type OnEnd = Box<dyn FnOnce(Vec<TimedFrame>, BodyEnd) + Send>;
+type OnEndFn = Box<dyn FnOnce(Vec<TimedFrame>, BodyEnd) + Send>;
 
 /// Forwards an upstream body and records its frames.
 /// Hands the frames to `on_end` once dropped, whether or not the body was polled to its end.
@@ -42,24 +42,27 @@ pub struct BodyStreamWithAcc<S> {
     frames: Vec<TimedFrame>,
     last_frame: Option<Instant>,
     end: BodyEnd,
-    on_end: Option<OnEnd>,
+    on_end_fn: Option<OnEndFn>,
 }
 
 impl<S> BodyStreamWithAcc<S> {
-    pub fn new(stream: S, on_end: impl FnOnce(Vec<TimedFrame>, BodyEnd) + Send + 'static) -> Self {
+    pub fn new(
+        stream: S,
+        on_end_fn: impl FnOnce(Vec<TimedFrame>, BodyEnd) + Send + 'static,
+    ) -> Self {
         Self {
             stream: Box::pin(stream),
             frames: Vec::new(),
             last_frame: None,
             end: BodyEnd::Unread,
-            on_end: Some(Box::new(on_end)),
+            on_end_fn: Some(Box::new(on_end_fn)),
         }
     }
 }
 
 impl<S> Drop for BodyStreamWithAcc<S> {
     fn drop(&mut self) {
-        if let Some(on_end) = self.on_end.take() {
+        if let Some(on_end) = self.on_end_fn.take() {
             on_end(take(&mut self.frames), self.end);
         }
     }
