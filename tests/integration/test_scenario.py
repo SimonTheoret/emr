@@ -1,7 +1,6 @@
 import itertools
 import unittest
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 
 from scenario import (
     PHASES,
@@ -44,6 +43,23 @@ def log_as(log: list[str], entry: str) -> Step:
 
 def fail(_run: Run) -> None:
     raise StepFailure
+
+
+def raising(failure: type[BaseException]) -> Step:
+    def step(_run: Run) -> None:
+        raise failure
+
+    return step
+
+
+def acquire_failing_with(failure: BaseException) -> Step:
+    def release() -> None:
+        raise failure
+
+    def step(run: Run) -> None:
+        run.resources.callback(release)
+
+    return step
 
 
 def make_step(*_args: object) -> Step:
@@ -98,32 +114,39 @@ class ScenarioTest(unittest.TestCase):
                     log, [tag + phase for phase in PHASES for tag in "abc"]
                 )
 
-    def test_releases_resources_and_workdir_after_teardown(self) -> None:
-        for failing in (None, *PHASES):
-            with self.subTest(failing=failing):
+    def test_releases_resources_with_the_failure_after_teardown(self) -> None:
+        failures = itertools.product(PHASES, (StepFailure, KeyboardInterrupt))
+        for case in (None, *failures):
+            with self.subTest(case=case):
                 log: list[str] = []
+                exited_with: list[type[BaseException] | None] = []
+                workdir_kept: list[bool] = []
                 runs: list[Run] = []
 
-                @contextmanager
-                def resource() -> Iterator[None]:
-                    try:
-                        yield
-                    finally:
-                        log.append("released")
+                def release(failure: type[BaseException] | None, *_: object) -> None:
+                    log.append("released")
+                    exited_with.append(failure)
+                    workdir_kept.append(runs[0].workdir.is_dir())
 
                 def acquire(run: Run) -> None:
                     self.assertTrue(run.workdir.is_dir())
                     self.assertEqual(run.mock_dir.parent, run.workdir)
                     runs.append(run)
-                    run.resources.enter_context(resource())
+                    run.resources.push(release)
 
                 scenario = Scenario(setup=acquire, teardown=log_as(log, TEARDOWN))
-                if failing is None:
+                expected: type[BaseException] | None = None
+                if case is None:
                     run_scenario(scenario)
                 else:
-                    with self.assertRaises(StepFailure):
-                        run_scenario(scenario + Scenario(**{failing: fail}))
+                    failing, expected = case
+                    with self.assertRaises(expected):
+                        run_scenario(
+                            scenario + Scenario(**{failing: raising(expected)})
+                        )
                 self.assertEqual(log, [TEARDOWN, "released"])
+                self.assertEqual(exited_with, [expected])
+                self.assertEqual(workdir_kept, [True])
                 self.assertFalse(runs[0].workdir.exists())
 
     def test_teardown_failure_is_noted_on_the_phase_failure(self) -> None:
@@ -136,6 +159,16 @@ class ScenarioTest(unittest.TestCase):
 
     def fail_teardown(self, _run: Run) -> None:
         raise RuntimeError("teardown broke")
+
+    def test_interrupt_during_cleanup_is_raised_not_noted(self) -> None:
+        cleanups = {
+            TEARDOWN: Scenario(teardown=raising(KeyboardInterrupt)),
+            "release": Scenario(setup=acquire_failing_with(KeyboardInterrupt())),
+        }
+        for name, cleanup in cleanups.items():
+            with self.subTest(cleanup=name):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_scenario(cleanup + Scenario(launch_erm_replay=fail))
 
     def test_rejects_a_step_that_returns_a_value(self) -> None:
         factory = Scenario(setup=make_step)  # ty: ignore[invalid-argument-type]
