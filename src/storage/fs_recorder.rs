@@ -1,6 +1,7 @@
 use super::{MockFileName, Recorder, Redactions, STAGING_DIR, StorageRecorderError};
 use crate::{Format, ir::Exchange};
 use std::{
+    any::Any,
     fs::{create_dir_all, remove_dir_all, write},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -8,6 +9,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 use tempfile::Builder;
+use thiserror::Error;
 use tokio::sync::oneshot;
 use tracing::{Span, error, info};
 
@@ -20,12 +22,29 @@ pub struct FSRecorder {
 /// It stops at the first failed write, or once the `FSRecorder` is dropped and its queue is written.
 pub struct FSWriter(JoinHandle<()>);
 
+/// The writer thread panicked; holds the panic message.
+#[derive(Debug, Error)]
+#[error("the writer thread panicked: {0}")]
+pub struct WriterPanicked(String);
+
+impl WriterPanicked {
+    fn new(payload: Box<dyn Any + Send>) -> Self {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|message| message.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+        Self(message)
+    }
+}
+
 impl FSWriter {
     /// Blocks until the writer thread stops.
-    pub fn wait(self) {
+    pub fn wait(self) -> Result<(), WriterPanicked> {
         info!("Waiting on writer.");
-        self.0.join().expect("error when joining writer thread");
+        self.0.join().map_err(WriterPanicked::new)?;
         info!("Writer is done.");
+        Ok(())
     }
 }
 
@@ -139,7 +158,27 @@ mod tests {
             "{failure}"
         );
         drop(recorder);
-        writer.wait();
+        writer.wait().unwrap();
+    }
+
+    #[test]
+    fn wait_returns_the_panic_of_the_writer_thread() {
+        let cases: [(fn(), &str); 3] = [
+            (|| panic!("static message"), "static message"),
+            (
+                || std::panic::panic_any(String::from("owned message")),
+                "owned message",
+            ),
+            (|| std::panic::panic_any(7), "non-string panic payload"),
+        ];
+        for (panic, message) in cases {
+            let failure = FSWriter(thread::spawn(panic)).wait().unwrap_err();
+
+            assert_eq!(
+                failure.to_string(),
+                format!("the writer thread panicked: {message}")
+            );
+        }
     }
 
     #[test]
@@ -176,7 +215,7 @@ mod tests {
 
         recorder.save(exchange).unwrap();
         drop(recorder);
-        writer.wait();
+        writer.wait().unwrap();
 
         let names: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -204,7 +243,7 @@ mod tests {
 
         recorder.save(exchange).unwrap();
         drop(recorder);
-        writer.wait();
+        writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let headers = crate::storage::deserialize(&written, Format::Ron)
@@ -245,7 +284,7 @@ mod tests {
 
         recorder.save(exchange).unwrap();
         drop(recorder);
-        writer.wait();
+        writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();

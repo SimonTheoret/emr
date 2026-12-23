@@ -14,7 +14,7 @@ mod mock_file_name;
 mod redaction;
 
 pub use fs_matcher::FSMatcher;
-pub use fs_recorder::FSRecorder;
+pub use fs_recorder::{FSRecorder, WriterPanicked};
 use mock_file_name::MockFileName;
 pub use redaction::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
@@ -122,7 +122,7 @@ mod tests {
 
         recorder.save(exchange()).unwrap();
         drop(recorder);
-        writer.wait();
+        writer.wait().unwrap();
 
         let files: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()

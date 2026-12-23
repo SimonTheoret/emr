@@ -23,7 +23,7 @@ use crate::{
     },
     proxy::{sanitize_headers, upstream_url},
     serve::serve,
-    storage::{FSRecorder, Recorder, StorageRecorderError},
+    storage::{FSRecorder, Recorder, StorageRecorderError, WriterPanicked},
 };
 
 #[derive(Debug, Error)]
@@ -51,6 +51,8 @@ pub enum RecordingStopped {
     WriteFailed(StorageRecorderError),
     #[error("the writer thread stopped without reporting an error")]
     WriterVanished(#[source] RecvError),
+    #[error(transparent)]
+    WriterPanicked(#[from] WriterPanicked),
 }
 
 #[instrument(skip_all)]
@@ -98,7 +100,7 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
     let span = Span::current();
     spawn_blocking(move || span.in_scope(|| writer.wait()))
         .await
-        .expect("the writer wait task panicked");
+        .expect("the writer wait task panicked")?;
     match stopped.try_recv() {
         Ok(failure) => Err(RecordingStopped::WriteFailed(failure)),
         Err(_) => Ok(()),
