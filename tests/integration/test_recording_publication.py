@@ -1,11 +1,12 @@
 import os
 import tempfile
 import unittest
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 
 from erm_test_support import (
     FORMATS,
@@ -25,8 +26,13 @@ SECOND = b"body\n"
 PARTIAL = FIRST + SECOND
 # Announced in Content-Length but never sent.
 MISSING = 1
-REPLACEMENT = b"replacement body\n"
+# ~1 MiB, so a concurrent reader catches a non-atomic write.
+REPLACEMENT = b"replacement body\n" * 60_000
+# A loaded debug build takes seconds to write REPLACEMENT.
+WRITE_TIMEOUT = 30
 ABRUPT_WARNING = f'exchange "{IDENTIFIER}" ended abruptly (Failed)'
+
+type FileSize = int
 
 
 class CompleteBodies(BaseHTTPRequestHandler):
@@ -41,6 +47,28 @@ class CompleteBodies(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         pass
+
+
+@contextmanager
+def watch_sizes(path: Path) -> Iterator[set[FileSize | None]]:
+    """Yields the sizes `path` takes during the block; None while missing."""
+    sizes: set[FileSize | None] = set()
+    stop = Event()
+
+    def stat_until_stopped() -> None:
+        while not stop.is_set():
+            try:
+                sizes.add(path.stat().st_size)
+            except FileNotFoundError:
+                sizes.add(None)
+
+    watcher = Thread(target=stat_until_stopped)
+    watcher.start()
+    try:
+        yield sizes
+    finally:
+        stop.set()
+        watcher.join()
 
 
 def wait_for_replacement(
@@ -132,9 +160,19 @@ class RecordingPublicationTests(unittest.TestCase):
                     original = self.record_original(recorder.port, fixture)
                 with fixture.open("rb") as original_reader:
                     with erm("record", mocks, *args) as recorder:
-                        self.assert_exchange(recorder.port, "/replacement", REPLACEMENT)
-                        published = wait_for_replacement(fixture, original)
+                        with watch_sizes(fixture) as sizes:
+                            self.assert_exchange(
+                                recorder.port, "/replacement", REPLACEMENT
+                            )
+                            published = wait_for_replacement(
+                                fixture, original, WRITE_TIMEOUT
+                            )
                     self.assertEqual(original_reader.read(), original)
+                self.assertLessEqual(
+                    sizes,
+                    {len(original), len(published)},
+                    "a reader saw the fixture missing or partly written",
+                )
 
             self.assertEqual(fixture.read_bytes(), published)
             self.assertEqual(set(mocks.iterdir()), {fixture})
