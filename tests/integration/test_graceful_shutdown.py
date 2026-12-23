@@ -1,11 +1,12 @@
 import signal
-import socket
 import tempfile
 import time
 import unittest
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from http.client import HTTPConnection, HTTPResponse
 from http.server import BaseHTTPRequestHandler
+from io import BufferedIOBase
 from pathlib import Path
 
 from erm_test_support import (
@@ -31,6 +32,11 @@ def tick(index: int) -> bytes:
     return f"tick{index} ".encode()
 
 
+def send_chunk(output: BufferedIOBase, data: bytes) -> None:
+    output.write(b"%x\r\n%s\r\n" % (len(data), data))
+    output.flush()
+
+
 class SlowTicks(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -41,9 +47,7 @@ class SlowTicks(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             for index in range(TICKS):
-                chunk = tick(index)
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
-                self.wfile.flush()
+                send_chunk(self.wfile, tick(index))
                 time.sleep(TICK_SECONDS)
             self.wfile.write(b"0\r\n\r\n")
         except BrokenPipeError, ConnectionResetError:
@@ -54,23 +58,19 @@ class SlowTicks(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def stream_through(port: Port, identifier: str) -> Iterator[socket.socket]:
-    """Sends a POST through ERM, yields once the first tick arrives, then disconnects."""
-    with closing(socket.create_connection((LOOPBACK, port), timeout=TIMEOUT)) as client:
-        client.sendall(
-            f"POST /ticks HTTP/1.1\r\nHost: {LOOPBACK}\r\nx-erm-id: {identifier}\r\n"
-            f"Content-Length: {len(REQUEST_BODY)}\r\n\r\n".encode()
-            + REQUEST_BODY
+def stream_through(port: Port, identifier: str) -> Iterator[HTTPResponse]:
+    """POSTs through ERM; yields the response after tick 0, then disconnects."""
+    with closing(HTTPConnection(LOOPBACK, port, timeout=TIMEOUT)) as client:
+        client.request(
+            "POST", "/ticks", body=REQUEST_BODY, headers={"x-erm-id": identifier}
         )
-        received = b""
-        while tick(0) not in received:
-            data = client.recv(4096)
-            if not data:
-                raise AssertionError(
-                    f"ERM closed the stream before {tick(0)!r}: {received!r}"
-                )
-            received += data
-        yield client
+        response = client.getresponse()
+        received = response.read(len(tick(0)))
+        if received != tick(0):
+            raise AssertionError(
+                f"ERM answered {response.status} with {received!r}, not {tick(0)!r}"
+            )
+        yield response
 
 
 def start_shutdown(recorder: ErmProcess, signum: signal.Signals) -> None:
