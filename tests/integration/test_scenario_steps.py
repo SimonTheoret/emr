@@ -24,8 +24,10 @@ from scenario import (
     wait_for_mocks,
 )
 
+ECHOED = "x-echo"
+
 REQUESTS = (
-    Request("GET", "/first", ident="first"),
+    Request("GET", "/first", ident="first", headers={ECHOED: "sent"}),
     Request("POST", "/second", ident="second", body=b"\x00payload\xff"),
 )
 
@@ -35,7 +37,7 @@ def describe(method: str, path: str, body: bytes) -> bytes:
 
 
 class Describing(BaseHTTPRequestHandler):
-    """Answers every request with a body describing it and repeated headers."""
+    """Answers with repeated headers, the request's ECHOED and a body describing it."""
 
     protocol_version = "HTTP/1.1"
 
@@ -43,6 +45,8 @@ class Describing(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         answer = describe(self.command, self.path, body)
         self.send_response(200)
+        if (echo := self.headers.get(ECHOED)) is not None:
+            self.send_header(ECHOED, echo)
         for cookie in ("a=1", "b=2"):
             self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", str(len(answer)))
@@ -89,6 +93,7 @@ class ScenarioStepsTest(unittest.TestCase):
                         describe(r.method, r.path, r.body or b"") for r in REQUESTS
                     ]
                     self.assertEqual([r.body for r in recorded], expected)
+                    self.assertIn((ECHOED, "sent"), recorded[0].headers)
                     for response in recorded:
                         cookies = [v for n, v in response.headers if n == "set-cookie"]
                         self.assertEqual(cookies, ["a=1", "b=2"])
