@@ -1,6 +1,7 @@
 use super::{MockFileName, Recorder, Redactions, STAGING_DIR, StorageRecorderError};
 use crate::{Format, ir::Exchange};
 use std::{
+    any::Any,
     fs::{create_dir_all, remove_dir_all, write},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -8,12 +9,43 @@ use std::{
     thread::{self, JoinHandle},
 };
 use tempfile::Builder;
+use thiserror::Error;
 use tokio::sync::oneshot;
 use tracing::{Span, error, info};
 
+/// Queues exchanges for the writer thread.
 pub struct FSRecorder {
     tx: Sender<(Exchange, Span)>,
-    _writer_handle: JoinHandle<()>,
+}
+
+/// The thread writing queued exchanges to the mock dir. It stops at the first
+/// failed write, or once the `FSRecorder` is dropped and its queue is written.
+pub struct FSWriter(JoinHandle<()>);
+
+/// The writer thread panicked; holds the panic message.
+#[derive(Debug, Error)]
+#[error("the writer thread panicked: {0}")]
+pub struct WriterPanicked(String);
+
+impl WriterPanicked {
+    fn new(payload: Box<dyn Any + Send>) -> Self {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|message| message.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+        Self(message)
+    }
+}
+
+impl FSWriter {
+    /// Blocks until the writer thread stops.
+    pub fn wait(self) -> Result<(), WriterPanicked> {
+        info!("Waiting on writer.");
+        self.0.join().map_err(WriterPanicked::new)?;
+        info!("Writer is done.");
+        Ok(())
+    }
 }
 
 impl FSRecorder {
@@ -22,7 +54,7 @@ impl FSRecorder {
         format: Format,
         redactions: Redactions,
         stopped: oneshot::Sender<StorageRecorderError>,
-    ) -> Result<Self, StorageRecorderError> {
+    ) -> Result<(Self, FSWriter), StorageRecorderError> {
         let owned_dir = dir.as_ref().to_owned();
         create_dir_all(&dir)
             .map_err(|e| StorageRecorderError::CreateDirError(e, PathBuf::from(dir.as_ref())))?;
@@ -72,19 +104,7 @@ impl FSRecorder {
                 let _ = stopped.send(failure);
             }
         });
-        Ok(Self {
-            tx,
-            _writer_handle: handle,
-        })
-    }
-    pub fn close(self) {
-        info!("Waiting on writer.");
-        let Self { tx, _writer_handle } = self;
-        drop(tx);
-        _writer_handle
-            .join()
-            .expect("error when joining writer thread");
-        info!("Writer is done.");
+        Ok((Self { tx }, FSWriter(handle)))
     }
 }
 
@@ -109,20 +129,24 @@ mod tests {
 
     fn recorder_on_a_lost_mock_dir(
         dir: &Path,
-    ) -> (FSRecorder, oneshot::Receiver<StorageRecorderError>) {
+    ) -> (
+        FSRecorder,
+        FSWriter,
+        oneshot::Receiver<StorageRecorderError>,
+    ) {
         let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
         let (stopped_tx, stopped) = oneshot::channel();
-        let recorder = FSRecorder::new(dir, Format::Ron, redactions, stopped_tx).unwrap();
+        let (recorder, writer) = FSRecorder::new(dir, Format::Ron, redactions, stopped_tx).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::write(dir, "").unwrap();
-        (recorder, stopped)
+        (recorder, writer, stopped)
     }
 
     #[test]
     fn failed_write_is_reported_and_stops_the_writer_without_panicking() {
         let parent = TempDir::new().unwrap();
         let dir = parent.path().join("mocks");
-        let (recorder, stopped) = recorder_on_a_lost_mock_dir(&dir);
+        let (recorder, writer, stopped) = recorder_on_a_lost_mock_dir(&dir);
 
         recorder.save(exchange("lost")).unwrap();
 
@@ -133,13 +157,15 @@ mod tests {
             failure.to_string().contains(dir.to_str().unwrap()),
             "{failure}"
         );
-        recorder.close();
+        drop(recorder);
+        writer.wait().unwrap();
     }
 
     #[test]
     fn save_after_the_writer_stopped_returns_an_error() {
         let parent = TempDir::new().unwrap();
-        let (recorder, stopped) = recorder_on_a_lost_mock_dir(&parent.path().join("mocks"));
+        let (recorder, _writer, stopped) =
+            recorder_on_a_lost_mock_dir(&parent.path().join("mocks"));
         recorder.save(exchange("lost")).unwrap();
         stopped.blocking_recv().unwrap();
 
@@ -152,12 +178,12 @@ mod tests {
     }
 
     #[test]
-    fn startup_discards_staged_leftovers_and_close_leaves_only_mocks() {
+    fn startup_discards_staged_leftovers_and_the_writer_leaves_only_mocks() {
         let dir = TempDir::new().unwrap();
         let leftover = dir.path().join(STAGING_DIR);
         std::fs::create_dir(&leftover).unwrap();
         std::fs::write(leftover.join("old.ron"), "(partial").unwrap();
-        let recorder = FSRecorder::new(
+        let (recorder, writer) = FSRecorder::new(
             dir.path(),
             Format::Ron,
             Redactions::new(vec![], vec![], vec![]).unwrap(),
@@ -168,7 +194,8 @@ mod tests {
             Exchange::with_headers("abc", HeaderMap::new().into(), HeaderMap::new().into());
 
         recorder.save(exchange).unwrap();
-        recorder.close();
+        drop(recorder);
+        writer.wait().unwrap();
 
         let names: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -180,7 +207,7 @@ mod tests {
     #[test]
     fn written_exchange_omits_ignored_headers() {
         let dir = TempDir::new().unwrap();
-        let recorder = FSRecorder::new(
+        let (recorder, writer) = FSRecorder::new(
             dir.path(),
             Format::Ron,
             Redactions::new(vec!["authorization".parse().unwrap()], vec![], vec![]).unwrap(),
@@ -195,7 +222,8 @@ mod tests {
         let id = exchange.give_id().clone();
 
         recorder.save(exchange).unwrap();
-        recorder.close();
+        drop(recorder);
+        writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let headers = crate::storage::deserialize(&written, Format::Ron)
@@ -211,7 +239,7 @@ mod tests {
     #[test]
     fn written_exchange_omits_redacted_query_params() {
         let dir = TempDir::new().unwrap();
-        let recorder = FSRecorder::new(
+        let (recorder, writer) = FSRecorder::new(
             dir.path(),
             Format::Ron,
             Redactions::new(
@@ -235,7 +263,8 @@ mod tests {
         let id = exchange.give_id().clone();
 
         recorder.save(exchange).unwrap();
-        recorder.close();
+        drop(recorder);
+        writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
         let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();

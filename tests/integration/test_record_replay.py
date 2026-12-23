@@ -88,7 +88,7 @@ class RecordReplayTest(unittest.TestCase):
     def assert_exchange(
         self, port: int, identifier: str, expected: GeneratedResponse
     ) -> None:
-        status, headers, body = request(port, "GET", "/binary", ident=identifier)
+        status, headers, body = request(port, "GET", "/binary", x_erm_id=identifier)
         self.assertEqual(status, 201)
         for name, values in expected.headers.items():
             self.assertEqual(headers.get_all(name), values, name)

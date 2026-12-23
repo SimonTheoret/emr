@@ -78,7 +78,7 @@ Both modes ignore the staging dir `.erm-staging` and files with another extensio
 
 ### Saving an exchange
 
-1. The request handler calls `save`, which queues the exchange and returns.
+1. Once the response body is sent or dropped, ERM calls `save`, which queues the exchange and returns. A body cut short is saved with the frames received, and ERM logs a warning.
 2. The writer thread takes the next exchange, writes `.erm-staging/<id>.<ext>`, and renames it to `<id>.<ext>`.
 3. If the write fails, ERM exits. See [Filesystem errors while recording](#filesystem-errors-while-recording).
 
@@ -147,6 +147,7 @@ Every scenario passes on Linux, macOS, and Windows, with every compiled-in forma
 | The filesystem storage does not call `fsync`. | A power loss or an OS crash can lose a recent recording or leave its file empty. | The startup check reports an empty file as corrupted. Add `File::sync_all` before the rename if this matters. |
 | Two ERM processes record into one directory. | They share the staging dir, so one can overwrite the other's staged file, and a process that starts clears the other's. | Run one ERM process per directory. |
 | On Windows, another program has `<id>.<ext>` open while ERM replaces it. | The rename fails, and ERM exits. | The error names the file. Close the program and record again. |
+| The client disconnects or the upstream fails mid-body. | The truncated exchange replaces any earlier one, and replaying serves it as a complete response. | The warning names the exchange. Record it again. |
 | A client follows a redirect and sends the same `x-erm-id` value again. | The next hop replaces the `3xx` exchange, so replaying answers the first request with the last hop. | Save each hop in its own file. |
 
 ## 12. Glossary
