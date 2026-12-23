@@ -14,11 +14,16 @@ class InvalidStepError(TypeError):
     """A step returned a value: it is probably a step factory that was never called."""
 
 
+class SuppressedFailureError(RuntimeError):
+    """A resource suppressed a run's failure: the ones released after it saw none."""
+
+
 @dataclass
 class Run:
     """State shared by the steps of one scenario run.
 
-    `resources` is closed after teardown; steps register what they start on it."""
+    Steps register what they start on `resources`, which exits after teardown with
+    the run's error, if any."""
 
     workdir: Path
     resources: ExitStack
@@ -70,26 +75,48 @@ PHASES = tuple(phase.name for phase in fields(Scenario))
 def run_scenario(scenario: Scenario) -> None:
     """Run every phase in a private workdir, then release the run's resources.
 
-    A teardown failure after a phase failure is added as a note to the phase's error."""
-    with ExitStack() as owned:
-        workdir = owned.enter_context(tempfile.TemporaryDirectory(prefix="erm-"))
-        run = Run(Path(workdir), owned.enter_context(ExitStack()))
+    A teardown or release failure after an earlier failure is added as a note to it."""
+    with tempfile.TemporaryDirectory(prefix="erm-") as workdir:
+        run = Run(Path(workdir), ExitStack())
         try:
-            for phase in PHASES:
-                if phase != TEARDOWN:
-                    _run_phase(scenario, phase, run)
+            _run_phases_then_teardown(scenario, run)
         except BaseException as error:
-            _run_teardown_after(error, scenario, run)
+            _release_after(error, run)
             raise
-        _run_phase(scenario, TEARDOWN, run)
+        run.resources.close()
 
 
-def _run_teardown_after(error: BaseException, scenario: Scenario, run: Run) -> None:
+def _run_phases_then_teardown(scenario: Scenario, run: Run) -> None:
     try:
-        _run_phase(scenario, TEARDOWN, run)
-    except Exception as teardown_error:
-        trace = traceback.format_exception(teardown_error, chain=False)
-        error.add_note("teardown failed too:\n" + "".join(trace))
+        for phase in PHASES:
+            if phase != TEARDOWN:
+                _run_phase(scenario, phase, run)
+    except BaseException as error:
+        _run_noting_failure(
+            error, TEARDOWN, lambda: _run_phase(scenario, TEARDOWN, run)
+        )
+        raise
+    _run_phase(scenario, TEARDOWN, run)
+
+
+def _release_after(error: BaseException, run: Run) -> None:
+    def release() -> None:
+        # Exit rather than close, so that resources see the failure.
+        if run.resources.__exit__(type(error), error, error.__traceback__):
+            raise SuppressedFailureError("a resource suppressed this error")
+
+    _run_noting_failure(error, "releasing resources", release)
+
+
+def _run_noting_failure(
+    error: BaseException, stage: str, action: Callable[[], object]
+) -> None:
+    try:
+        action()
+    except Exception as later_error:
+        if later_error is not error:
+            trace = traceback.format_exception(later_error, chain=False)
+            error.add_note(f"{stage} failed too:\n" + "".join(trace))
 
 
 def _run_phase(scenario: Scenario, phase: str, run: Run) -> None:

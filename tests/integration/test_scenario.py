@@ -1,6 +1,7 @@
 import itertools
 import unittest
 from collections.abc import Callable
+from contextlib import suppress
 
 from scenario import (
     PHASES,
@@ -9,6 +10,7 @@ from scenario import (
     Run,
     Scenario,
     Step,
+    SuppressedFailureError,
     run_scenario,
 )
 
@@ -159,6 +161,48 @@ class ScenarioTest(unittest.TestCase):
 
     def fail_teardown(self, _run: Run) -> None:
         raise RuntimeError("teardown broke")
+
+    def test_release_failure_is_noted_on_the_phase_failure(self) -> None:
+        for failing in PHASES:
+            with self.subTest(failing=failing):
+                acquire = acquire_failing_with(AssertionError("release broke"))
+                with self.assertRaises(StepFailure) as raised:
+                    run_scenario(Scenario(setup=acquire) + Scenario(**{failing: fail}))
+                notes = "\n".join(raised.exception.__notes__)
+                self.assertIn(f"in scenario phase {failing}", notes)
+                self.assertIn("releasing resources failed too", notes)
+                self.assertIn("AssertionError: release broke", notes)
+                self.assertNotIn(StepFailure.__name__, notes)
+
+    def test_release_failure_alone_is_raised(self) -> None:
+        acquire = acquire_failing_with(AssertionError("release broke"))
+        with self.assertRaisesRegex(AssertionError, "release broke"):
+            run_scenario(Scenario(setup=acquire))
+
+    def test_resource_suppressing_the_failure_is_noted(self) -> None:
+        def acquire(run: Run) -> None:
+            run.resources.enter_context(suppress(StepFailure))
+
+        with self.assertRaises(StepFailure) as raised:
+            run_scenario(Scenario(setup=acquire, launch_erm_replay=fail))
+        notes = "\n".join(raised.exception.__notes__)
+        self.assertIn(
+            f"{SuppressedFailureError.__name__}: a resource suppressed", notes
+        )
+
+    def test_resource_reraising_the_failure_is_not_noted(self) -> None:
+        def reraise(_type: object, error: BaseException | None, _trace: object) -> None:
+            if error is not None:
+                raise error
+
+        def acquire(run: Run) -> None:
+            run.resources.push(reraise)
+
+        with self.assertRaises(StepFailure) as raised:
+            run_scenario(Scenario(setup=acquire, launch_erm_replay=fail))
+        self.assertEqual(
+            raised.exception.__notes__, ["in scenario phase launch_erm_replay"]
+        )
 
     def test_interrupt_during_cleanup_is_raised_not_noted(self) -> None:
         cleanups = {
