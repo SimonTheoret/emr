@@ -1,10 +1,25 @@
+import itertools
+import re
 import signal
+import traceback
 import unittest
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from erm_test_support import ErmProcess, ProcessSteps, erm, request, run_scenario
+
+STAGES = ("setup", "phase", "teardown", "resource")
+TEARDOWN_CAUSE = "teardown cause"
+
+
+class StageFailure(Exception):
+    """Raised by a scenario stage that a test makes fail."""
+
+
+class StageInterrupt(BaseException):
+    """Like `KeyboardInterrupt`: not an `Exception`, yet every cleanup still runs."""
 
 
 class ScenarioTest(unittest.TestCase):
@@ -97,3 +112,93 @@ class ScenarioTest(unittest.TestCase):
                 teardown=teardown,
             )
         self.assertEqual(exit_codes, [0])
+
+    def test_first_failure_propagates_and_later_ones_become_notes(self) -> None:
+        kinds: tuple[type[BaseException] | None, ...] = (
+            None,
+            StageFailure,
+            StageInterrupt,
+        )
+        for chosen in itertools.product(kinds, repeat=len(STAGES)):
+            errors = {
+                stage: kind(stage)
+                for stage, kind in zip(STAGES, chosen)
+                if kind is not None
+            }
+            with self.subTest(errors=errors):
+                self.check_failures(errors)
+
+    def check_failures(self, errors: Mapping[str, BaseException]) -> None:
+        ran: list[str] = []
+        seen_by_resource: list[BaseException | None] = []
+
+        def stage(name: str) -> Callable[[], None]:
+            def run() -> None:
+                ran.append(name)
+                if name not in errors:
+                    return
+                if name != "teardown":
+                    raise errors[name]
+                try:
+                    raise OSError(TEARDOWN_CAUSE)
+                except OSError as cause:
+                    raise errors[name] from cause
+
+            return run
+
+        @contextmanager
+        def resource() -> Iterator[None]:
+            try:
+                yield
+            except BaseException as failure:
+                seen_by_resource.append(failure)
+                raise
+            else:
+                seen_by_resource.append(None)
+            finally:
+                stage("resource")()
+
+        def setup(resources: ExitStack) -> None:
+            resources.enter_context(resource())
+            stage("setup")()
+
+        expected_ran = [
+            name for name in STAGES if name != "phase" or "setup" not in errors
+        ]
+        raised = [name for name in expected_ran if name in errors]
+        try:
+            run_scenario(setup=setup, record=stage("phase"), teardown=stage("teardown"))
+        except BaseException as error:
+            self.assertIs(error, errors[raised[0]] if raised else None)
+            self.assertEqual(traceback.extract_tb(error.__traceback__)[-1].name, "run")
+            notes = getattr(error, "__notes__", [])
+            for note, later in zip(notes, raised[1:], strict=True):
+                self.assertIn("Traceback", note)
+                self.assertEqual(TEARDOWN_CAUSE in note, later == "teardown")
+                self.assertEqual(re.findall(r"Stage\w+: (\w+)", note), [later])
+        else:
+            self.assertEqual(raised, [])
+        self.assertEqual(ran, expected_ran)
+        before_resource = [name for name in raised if name != "resource"]
+        self.assertEqual(
+            seen_by_resource,
+            [errors[before_resource[0]] if before_resource else None],
+        )
+
+    def test_reports_each_resource_failure_once(self) -> None:
+        def fail(name: str) -> None:
+            raise StageFailure(name)
+
+        def setup(resources: ExitStack) -> None:
+            resources.callback(fail, "outer")
+            resources.callback(fail, "inner")
+
+        def phase() -> None:
+            raise StageFailure("phase")
+
+        with self.assertRaises(StageFailure) as raised:
+            run_scenario(setup=setup, record=phase)
+        report = "".join(traceback.format_exception(raised.exception))
+        self.assertEqual(
+            re.findall(r"StageFailure: (\w+)", report), ["phase", "inner", "outer"]
+        )

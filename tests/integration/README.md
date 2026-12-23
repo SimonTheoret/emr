@@ -18,7 +18,9 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 
 Use `run_scenario(setup=..., record=..., replay=..., teardown=...)` to compose a
 test. Setup receives an `ExitStack` for test resources. Teardown runs before
-those resources close, including when a step fails.
+those resources close, including when a step fails, and the resources see that
+failure as a nested `with` would, but cannot suppress it. The first failure
+propagates; later teardown and resource failures are attached to it as notes.
 
 A phase (`record` or `replay`) is any callable, or a `ProcessSteps` that runs
 `launch`, `post_launch`, `requests`, `post_requests`, `stop`, and `post_stop` in

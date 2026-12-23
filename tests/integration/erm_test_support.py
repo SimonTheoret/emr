@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -199,13 +200,57 @@ def run_scenario(
     replay: Phase | None = None,
     teardown: Callable[[], None] | None = None,
 ) -> None:
-    with ExitStack() as resources:
+    resources = ExitStack()
+
+    def run_teardown(_: BaseException) -> None:
+        if teardown is not None:
+            teardown()
+
+    def release_resources(failure: BaseException) -> None:
+        resources.__exit__(type(failure), failure, failure.__traceback__)
+
+    try:
+        if setup is not None:
+            setup(resources)
+        for phase in (record, replay):
+            if phase is not None:
+                phase()
+    except BaseException as failure:
+        _note_failures(failure, run_teardown, release_resources)
+        raise
+    try:
+        if teardown is not None:
+            teardown()
+    except BaseException as failure:
+        _note_failures(failure, release_resources)
+        raise
+    resources.close()
+
+
+def _note_failures(
+    failure: BaseException, *cleanups: Callable[[BaseException], None]
+) -> None:
+    """Run each cleanup while `failure` is handled, noting each cleanup failure on it."""
+    for cleanup in cleanups:
         try:
-            if setup is not None:
-                setup(resources)
-            for phase in (record, replay):
-                if phase is not None:
-                    phase()
-        finally:
-            if teardown is not None:
-                teardown()
+            cleanup(failure)
+        except BaseException as error:
+            _detach(error, failure)
+            failure.add_note(
+                "Cleanup also failed:\n" + "".join(traceback.format_exception(error))
+            )
+
+
+def _detach(error: BaseException, failure: BaseException) -> None:
+    """Hide `failure`, which `error` was raised while handling, from its report."""
+    link: BaseException | None = error
+    while link is not None:
+        if link.__cause__ is not None:
+            link = link.__cause__
+        elif link.__suppress_context__:
+            return
+        elif link.__context__ is failure:
+            link.__suppress_context__ = True
+            return
+        else:
+            link = link.__context__
