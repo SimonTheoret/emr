@@ -25,6 +25,8 @@ from scenario import (
 )
 
 ECHOED = "x-echo"
+# Out of sorted order: ERM may reorder header names, but not a name's values.
+COOKIES = ("b=2", "a=1")
 
 REQUESTS = (
     Request("GET", "/first", ident="first", headers={ECHOED: "sent"}),
@@ -47,7 +49,7 @@ class Describing(BaseHTTPRequestHandler):
         self.send_response(200)
         if (echo := self.headers.get(ECHOED)) is not None:
             self.send_header(ECHOED, echo)
-        for cookie in ("a=1", "b=2"):
+        for cookie in COOKIES:
             self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
@@ -96,7 +98,7 @@ class ScenarioStepsTest(unittest.TestCase):
                     self.assertIn((ECHOED, "sent"), recorded[0].headers)
                     for response in recorded:
                         cookies = [v for n, v in response.headers if n == "set-cookie"]
-                        self.assertEqual(cookies, ["a=1", "b=2"])
+                        self.assertEqual(cookies, list(COOKIES))
                     self.assertTrue(is_upstream_up(run))
 
                 def check_mocks(run: Run) -> None:
