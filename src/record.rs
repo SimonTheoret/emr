@@ -64,7 +64,6 @@ mod tests {
         extract::Path,
         routing::{any, get},
     };
-    use futures::{StreamExt, stream};
     use http::Method;
     use ir::{Exchange, Format};
     use record::Redactions;
