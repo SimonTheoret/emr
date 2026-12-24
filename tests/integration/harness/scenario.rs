@@ -64,6 +64,7 @@ pub struct Replayed {
     pub erm: Erm,
     pub upstream: Upstream,
     pub run: Run,
+    pub recorded: Vec<Exchange>,
     pub replayed: Vec<Exchange>,
 }
 
@@ -182,18 +183,45 @@ impl Replaying {
             run,
             recorded,
         } = self;
-        let requests = recorded.into_iter().map(|exchange| exchange.request);
+        let requests = recorded.iter().map(|exchange| exchange.request.clone());
         let replayed = send_all(erm.port, requests).await;
         Replayed {
             erm,
             upstream,
             run,
+            recorded,
             replayed,
         }
     }
 }
 
 impl Replayed {
+    /// Requires replay to answer as recording did, header names in any order. Failures show the
+    /// replayed value on the left and the recorded one on the right.
+    pub fn assert_matches_recording(self) -> Replayed {
+        assert!(!self.recorded.is_empty(), "no response was recorded");
+        let counts = (self.replayed.len(), self.recorded.len());
+        assert_eq!(counts.0, counts.1, "response count, replayed vs recorded");
+        for (index, (replayed, recorded)) in self.replayed.iter().zip(&self.recorded).enumerate() {
+            let (actual, expected) = (&replayed.response, &recorded.response);
+            let what = format!("of response {index}, replayed vs recorded");
+            assert_eq!(actual.status, expected.status, "status {what}");
+            // Each name keeps its values' order; the order across names is ignored.
+            assert_eq!(actual.headers, expected.headers, "headers {what}");
+            let (actual, expected) = (&actual.body, &expected.body);
+            assert!(
+                actual == expected,
+                "body {what}: {} vs {} bytes, first differing at byte {}",
+                actual.len(),
+                expected.len(),
+                (actual.iter().zip(expected.iter()))
+                    .position(|(replayed, recorded)| replayed != recorded)
+                    .unwrap_or(actual.len().min(expected.len())),
+            );
+        }
+        self
+    }
+
     /// Sends `signal` to the replaying ERM and requires a zero exit status, ending the scenario.
     pub async fn stop_replayer(self, signal: Signal) {
         self.erm.stop(signal).await;

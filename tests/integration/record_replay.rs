@@ -133,8 +133,8 @@ async fn check_offline_replay(format: Format, expected: GeneratedResponse) {
         .launch_replayer(&format_args)
         .await
         .replay_recorded_requests()
-        .await;
-    expected.assert_answered("replay", &replayed.replayed);
+        .await
+        .assert_matches_recording();
     replayed.stop_replayer(Signal::TERM).await;
 }
 
