@@ -95,6 +95,8 @@ jobs:
       - *install-nix
       - *devshell-cache
       - *cargo-cache
+      - name: Check independent builds and dependency boundaries
+        run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command just check-workspace
       - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test --workspace
       - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test --workspace --all-features
 
