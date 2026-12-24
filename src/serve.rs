@@ -172,6 +172,9 @@ pub async fn serve<S, F, R>(
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
         .await
         .expect("record listener init error");
+    // With port 0 the OS picks the port: this line is the only way to learn it.
+    let address = listener.local_addr().expect("listener address error");
+    info!("Listening on {address}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

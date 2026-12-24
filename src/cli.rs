@@ -49,7 +49,7 @@ pub struct CommonArgs {
     /// Directory of recorded exchanges.
     #[arg(short = 'd', long, default_value = "mocks", global = true)]
     pub mock_dir: PathBuf,
-    /// Port to listen on.
+    /// Port to listen on (0 picks a free one).
     #[arg(short, long, default_value_t = 4321u16, global = true)]
     pub port: u16,
     /// File format of recorded exchanges.
