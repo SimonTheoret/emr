@@ -56,11 +56,11 @@
               features = [ ];
             }).erm;
 
-          integrationTest = import ./e2e {
+          e2eTest = import ./e2e {
             inherit pkgs;
             erm = erm;
           };
-          integrationTestStatic = import ./e2e {
+          e2eTestStatic = import ./e2e {
             inherit pkgs;
             erm = ermStatic;
           };
@@ -183,8 +183,8 @@
                 '';
           }
           // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            process-integration =
-              pkgs.runCommand "erm-process-integration"
+            process-e2e =
+              pkgs.runCommand "erm-process-e2e"
                 {
                   nativeBuildInputs = [ pkgs.python315 ];
                   ERM_BINARY = pkgs.lib.getExe erm;
@@ -194,12 +194,12 @@
                   python3 -B -m unittest discover -v -s ${./e2e}
                   touch "$out"
                 '';
-            integration = integrationTest;
-            integration-static = integrationTestStatic;
+            e2e = e2eTest;
+            e2e-static = e2eTestStatic;
           };
 
           apps = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            integration-explore = {
+            e2e-explore = {
               type = "app";
               program =
                 let
@@ -211,7 +211,7 @@
                 in
                 "${test.driverInteractive}/bin/nixos-test-driver";
             };
-            integration-static-explore = {
+            e2e-static-explore = {
               type = "app";
               program =
                 let
@@ -223,9 +223,9 @@
                 in
                 "${test.driverInteractive}/bin/nixos-test-driver";
             };
-            integration = {
+            e2e = {
               type = "app";
-              program = "${integrationTest.driverInteractive}/bin/nixos-test-driver";
+              program = "${e2eTest.driverInteractive}/bin/nixos-test-driver";
             };
           };
         }

@@ -1,10 +1,10 @@
-# Integration tests
+# End-to-end tests
 
 Run the CI process check against the Nix package on x86-64 Linux. Use
 `aarch64-linux` in the output path on ARM Linux.
 
 ```sh
-nix build --no-link --print-build-logs .#checks.x86_64-linux.process-integration
+nix build --no-link --print-build-logs .#checks.x86_64-linux.process-e2e
 ```
 
 These commands run the suite against a local debug build. `nix develop` provides Python 3.15.

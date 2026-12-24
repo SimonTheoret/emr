@@ -173,8 +173,8 @@ jobs:
       - name: Lint and type-check Python scripts
         run: nix build --no-link --print-build-logs .#checks.x86_64-linux.python-lint
 
-  process-integration:
-    name: process integration test (${{ matrix.system }})
+  process-e2e:
+    name: process e2e test (${{ matrix.system }})
     needs: package
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -189,7 +189,7 @@ jobs:
     steps:
       - *checkout
       - *install-nix
-      - run: nix build --no-link --print-build-logs .#checks.${{ matrix.system }}.process-integration
+      - run: nix build --no-link --print-build-logs .#checks.${{ matrix.system }}.process-e2e
 
   package:
     name: nix ${{ matrix.package }} package (${{ matrix.system }})
@@ -226,7 +226,7 @@ jobs:
       #     purge-primary-key: never
       - run: nix build --out-link result --print-build-logs .#packages.${{ matrix.system }}.${{ matrix.package }}
 
-  # integration:
+  # e2e:
   #   name: ${{ matrix.check }} test (${{ matrix.system }})
   #   needs: package
   #   runs-on: ${{ matrix.runner }}
@@ -238,15 +238,15 @@ jobs:
   #     fail-fast: false
   #     matrix:
   #       system: [x86_64-linux, aarch64-linux]
-  #       check: [integration, integration-static]
+  #       check: [e2e, e2e-static]
   #       include:
   #         - system: x86_64-linux
   #           runner: ubuntu-26.04
   #         - system: aarch64-linux
   #           runner: ubuntu-26.04-arm
-  #         - check: integration
+  #         - check: e2e
   #           package: default
-  #         - check: integration-static
+  #         - check: e2e-static
   #           package: static
   #   steps:
   #     - *checkout

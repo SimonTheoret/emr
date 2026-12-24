@@ -1,4 +1,4 @@
-"""Run integration tests as scenarios: a fixed sequence of optional phases."""
+"""Run e2e tests as scenarios: a fixed sequence of optional phases."""
 
 import tempfile
 import traceback
