@@ -17,11 +17,12 @@ use tokio::{
 };
 
 use crate::{
-    body_stream::{BodyEnd, BodyStreamWithAcc},
     cli::{CommonArgs, RecordArgs},
     response::ERMResponseWithAcc,
     serve::{RequestError, convert_request, serve},
-    storage::{FSRecorder, Recorder, StorageRecorderError, WriterPanicked},
+};
+use record::{
+    BodyEnd, BodyStreamWithAcc, FSRecorder, Recorder, StorageRecorderError, WriterPanicked,
 };
 
 #[derive(Debug, Error)]
@@ -193,10 +194,6 @@ async fn record_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Format,
-        storage::{FSMatcher, Matcher, Redactions},
-    };
     use axum::{
         Router,
         extract::Path,
@@ -204,7 +201,8 @@ mod tests {
     };
     use futures::{StreamExt, stream};
     use http::Method;
-    use ir::Id;
+    use ir::Format;
+    use record::Redactions;
     use std::{sync::Mutex, time::Duration};
     use tempfile::TempDir;
     use tokio::{net::TcpListener, spawn, time::sleep};
@@ -235,16 +233,18 @@ mod tests {
         (erm, dir)
     }
 
-    /// Waits for the writer thread to save every id, then returns a matcher over the mock dir.
-    async fn wait_for_exchanges(dir: &TempDir, ids: &[&str]) -> FSMatcher {
+    async fn wait_for_exchange(dir: &TempDir, id: &str) -> Exchange {
+        let path = dir.path().join(format!("{id}.ron"));
         for _ in 0..40 {
-            let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
-            if ids.iter().all(|id| matcher.matches(erm_id(id)).is_some()) {
-                return matcher;
+            if path.is_file() {
+                let bytes = std::fs::read(&path).unwrap();
+                let exchange = ir::deserialize(&bytes, Format::Ron).unwrap();
+                assert_eq!(exchange.give_id().as_str(), id);
+                return exchange;
             }
             sleep(Duration::from_millis(50)).await;
         }
-        panic!("{ids:?} were not all recorded");
+        panic!("{id} was not recorded");
     }
 
     /// Text logged by a subscriber writing into it.
@@ -281,10 +281,6 @@ mod tests {
             .filter(|line| line.contains("ended abruptly"))
             .map(str::to_owned)
             .collect()
-    }
-
-    fn erm_id(id: &str) -> Id {
-        Id::parse(id.as_bytes()).unwrap()
     }
 
     fn recorded_body(exchange: &Exchange) -> Vec<u8> {
@@ -340,12 +336,10 @@ mod tests {
             );
         }
 
-        let ids: Vec<&str> = cases.iter().map(|(id, ..)| *id).collect();
-        let matcher = wait_for_exchanges(&dir, &ids).await;
         for (id, _, _, status, body) in cases {
-            let exchange = matcher.matches(erm_id(id)).unwrap();
+            let exchange = wait_for_exchange(&dir, id).await;
             assert_eq!(StatusCode::from(exchange.response.parts.status), status);
-            assert_eq!(recorded_body(exchange), body.as_bytes(), "{id}");
+            assert_eq!(recorded_body(&exchange), body.as_bytes(), "{id}");
         }
         assert_eq!(abrupt_body_warnings(&logs), Vec::<String>::new());
     }
@@ -376,9 +370,8 @@ mod tests {
             .unwrap();
         assert!(response.bytes().await.is_err());
 
-        let matcher = wait_for_exchanges(&dir, &["aborted"]).await;
-        let exchange = matcher.matches(erm_id("aborted")).unwrap();
-        assert_eq!(recorded_body(exchange), b"partial");
+        let exchange = wait_for_exchange(&dir, "aborted").await;
+        assert_eq!(recorded_body(&exchange), b"partial");
         let warnings = abrupt_body_warnings(&logs);
         assert!(
             matches!(&warnings[..], [line] if line.contains("WARN record_request:")
@@ -412,8 +405,7 @@ mod tests {
         let first = response.chunk().await.unwrap().unwrap();
         drop(response);
 
-        let matcher = wait_for_exchanges(&dir, &["disconnected"]).await;
-        let body = recorded_body(matcher.matches(erm_id("disconnected")).unwrap());
+        let body = recorded_body(&wait_for_exchange(&dir, "disconnected").await);
         let full: Vec<u8> = (0..TICKS).flat_map(|i| tick(i).to_vec()).collect();
         assert!(body.starts_with(&first), "{body:?}");
         assert!(

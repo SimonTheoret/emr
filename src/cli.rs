@@ -3,8 +3,8 @@ use eyre::{Result, bail};
 use std::path::PathBuf;
 use url::Url;
 
-use crate::storage::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 use ir::{HeaderNameIR, UrlIR};
+use record::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
 pub enum FormatArg {

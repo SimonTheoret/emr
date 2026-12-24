@@ -444,7 +444,7 @@ dependencies = [
  "futures",
  "http",
  "ir",
- "regex",
+ "record",
  "reqwest",
  "tempfile",
  "thiserror",
@@ -1312,6 +1312,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core",
+]
+
+[[package]]
+name = "record"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "http",
+ "ir",
+ "regex",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

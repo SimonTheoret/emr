@@ -1,12 +1,10 @@
-use ir::{DeserializationError, Exchange, Id, SerializationError};
+use ir::{Exchange, SerializationError};
 use std::error::Error;
-use std::{ffi::OsString, io, path::PathBuf};
+use std::{io, path::PathBuf};
 use thiserror::Error;
-mod fs_matcher;
 mod fs_recorder;
 mod redaction;
 
-pub use fs_matcher::FSMatcher;
 pub use fs_recorder::{FSRecorder, WriterPanicked};
 pub use redaction::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
@@ -30,29 +28,6 @@ pub trait Recorder: Sized {
     fn save(&self, exchange: Exchange) -> Result<(), StorageRecorderError>;
 }
 
-#[derive(Debug, Error)]
-pub enum StorageMatcherError {
-    #[error("could not deserialize the exchange at {1}. Underlying issue: {0}")]
-    ExchangeSerialization(DeserializationError, PathBuf),
-    #[error(
-        "file at {:?} does not have the expected filename: {:?}",
-        path,
-        expected_filename
-    )]
-    ExchangeSerializationFilename {
-        path: PathBuf,
-        expected_filename: OsString,
-    },
-    #[error("error reading '{1}. Underlying issue: {0}")]
-    ReadFile(io::Error, PathBuf),
-    #[error("could not walk directory '{1}. Underlying issue: {0}")]
-    RecursiveDirWalking(io::Error, PathBuf),
-}
-
-pub trait Matcher: Sized {
-    fn matches(&self, id: Id) -> Option<&Exchange>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,7 +36,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn recorded_exchange_replays_from_one_file_in_the_mock_dir() {
+    fn recorded_exchange_round_trips_through_one_file_in_the_mock_dir() {
         let dir = TempDir::new().unwrap();
         let exchange = || {
             Exchange::with_headers(
@@ -87,8 +62,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(files, ["user_login-2.ron"]);
-        let matcher = FSMatcher::new(dir.path(), Format::Ron).unwrap();
-        let id = Id::parse(b"user_login-2").unwrap();
-        assert_eq!(matcher.matches(id), Some(&exchange()));
+        let written = std::fs::read(dir.path().join(&files[0])).unwrap();
+        assert_eq!(ir::deserialize(&written, Format::Ron).unwrap(), exchange());
     }
 }

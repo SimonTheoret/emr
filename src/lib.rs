@@ -5,13 +5,12 @@
 
 pub use ir::Format;
 
-mod body_stream;
 mod cli;
+mod fs_matcher;
 mod record;
 mod replay;
 mod response;
 mod serve;
-mod storage;
 mod tracing;
 use crate::cli::FormatArg;
 pub use crate::{

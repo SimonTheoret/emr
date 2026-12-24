@@ -10,9 +10,9 @@ use eyre::eyre;
 
 use crate::{
     cli::CommonArgs,
+    fs_matcher::{FSMatcher, Matcher},
     response::ERMResponseWithDelay,
     serve::{RequestError, convert_request, serve},
-    storage::{FSMatcher, Matcher},
 };
 
 use futures::{StreamExt, stream};
