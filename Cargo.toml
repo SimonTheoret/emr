@@ -11,7 +11,8 @@ resolver = "3"
 edition = "2024"
 
 [workspace.dependencies]
-# Packages are named erm-* so `RUST_LOG=erm=…` also matches their log targets.
+# Packages are named erm-* so RUST_LOG directives for their targets (erm_ir, …) cannot
+# also match a dependency by prefix, as `ir` would match `iroh`.
 ir = { path = "crates/ir", package = "erm-ir" }
 bytes = { version = "1.12.1", features = ["serde"] }
 eyre = "0.6.14"

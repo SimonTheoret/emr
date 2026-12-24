@@ -22,4 +22,4 @@ Set log levels with `RUST_LOG`, in [`EnvFilter` syntax](https://docs.rs/tracing-
 | `erm_record` | forwarding and recording |
 | `erm_replay` | replaying recordings |
 
-The four share the global level: `--debug`, else a bare level such as `RUST_LOG=warn`, else info. A directive naming one of them changes only that crate, e.g. `RUST_LOG=erm=debug` for the binary or `RUST_LOG=erm_record=debug`.
+The four share the global level: `--debug`, else a bare level such as `RUST_LOG=warn`, else info. A `<target>=<level>` directive changes only that crate, e.g. `RUST_LOG=info,erm=debug` for the binary. Without a bare level, as in `RUST_LOG=erm=debug`, dependencies such as `hyper` log nothing, as with plain `EnvFilter`.
