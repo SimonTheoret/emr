@@ -22,4 +22,3 @@ url.workspace = true
 
 [dev-dependencies]
 ir = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true, features = ["time"] }

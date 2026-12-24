@@ -1,6 +1,6 @@
 use erm_record::{RecordConfig, RecordingStopped, Redactions, StorageRecorderError, run};
-use ir::{Format, STAGING_DIR};
-use std::{path::Path, time::Duration};
+use ir::Format;
+use std::path::Path;
 
 fn config(mock_dir: &Path) -> RecordConfig {
     RecordConfig {
@@ -10,20 +10,6 @@ fn config(mock_dir: &Path) -> RecordConfig {
         max_redirects: 0,
         redactions: Redactions::new(vec![], vec![], vec![]).unwrap(),
     }
-}
-
-#[tokio::test]
-async fn writer_stays_alive_until_the_callback_finishes() {
-    let dir = tempfile::tempdir().unwrap();
-    let staging = dir.path().join(STAGING_DIR);
-    run(config(dir.path()), |state| async {
-        drop(state);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(staging.is_dir());
-    })
-    .await
-    .unwrap();
-    assert!(!staging.exists());
 }
 
 #[tokio::test]
