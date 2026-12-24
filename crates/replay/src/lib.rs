@@ -1,6 +1,7 @@
 use std::{
     convert::Infallible,
     ffi::OsString,
+    fmt::{self, Display},
     io,
     path::{Path, PathBuf},
     pin::Pin,
@@ -22,21 +23,35 @@ use fs_matcher::FSMatcher;
 
 #[derive(Debug, Error)]
 pub enum StorageMatcherError {
+    #[error("could not walk directory '{1}'. Underlying issue: {0}")]
+    RecursiveDirWalking(io::Error, PathBuf),
+    #[error("could not load replay fixtures:{0}")]
+    InvalidFixtures(FixtureErrors),
+}
+
+#[derive(Debug)]
+pub struct FixtureErrors(Vec<FixtureError>);
+
+impl Display for FixtureErrors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for issue in &self.0 {
+            write!(f, "\n  {issue}")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Error)]
+enum FixtureError {
     #[error("could not deserialize the exchange at {1}. Underlying issue: {0}")]
     ExchangeSerialization(DeserializationError, PathBuf),
-    #[error(
-        "file at {:?} does not have the expected filename: {:?}",
-        path,
-        expected_filename
-    )]
+    #[error("file at {path} does not have the expected filename: {expected_filename:?}")]
     ExchangeSerializationFilename {
         path: PathBuf,
         expected_filename: OsString,
     },
-    #[error("error reading '{1}. Underlying issue: {0}")]
+    #[error("error reading '{1}'. Underlying issue: {0}")]
     ReadFile(io::Error, PathBuf),
-    #[error("could not walk directory '{1}. Underlying issue: {0}")]
-    RecursiveDirWalking(io::Error, PathBuf),
 }
 
 trait Matcher: Sized {
