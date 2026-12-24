@@ -38,10 +38,16 @@ run_scenario(
 )
 ```
 
-For other phases, build a `Scenario` from the steps in `scenario.py`, and use `chain` to run two in
-one phase. Avoid `dataclasses.replace` on a `Scenario`: `ty` does not check the steps it is given.
+To change other phases, build an `ErmScenario`. Every phase has a default: it records one request
+against an echo upstream, then replays what it recorded. Pass only the steps that differ, and use
+`chain` to run two in one phase:
 
-`Scenario` is generic over the states between phases, so a test may also define its own.
+```python
+run_scenario(ErmScenario(post_launch_erm_replay=check_startup))
+```
+
+Avoid `dataclasses.replace` on a scenario: `ty` does not check the steps it is given. A test that
+needs its own states between phases passes every main step to the generic `Scenario`.
 
 | Coverage plan | Observable result |
 | --- | --- |

@@ -200,7 +200,8 @@ class Scenario[
     """The step of each phase, in order; each takes what the previous one returned.
 
     The type parameters are the states between the main phases, so a test may use its
-    own. Teardown always runs, on the last state reached."""
+    own. `ErmScenario` has a default for every phase. Teardown always runs, on the last
+    state reached."""
 
     setup: Step[Run, SetUp]
     launch_erm_record: Step[SetUp, RecorderUp]
@@ -443,6 +444,12 @@ def replay_requests(*requests: Request) -> Step[Replaying, Replayed]:
     return step
 
 
+def replay_recorded_requests(replaying: Replaying) -> Replayed:
+    """Send the recorded requests again, in order, to the replaying ERM."""
+    recorded = (exchange.request for exchange in replaying.recorded)
+    return replay_requests(*recorded)(replaying)
+
+
 def stop_replayer(signum: int = signal.SIGTERM) -> Step[Replayed, ReplayStopped]:
     """Send `signum` to the replaying ERM and require a zero exit status."""
 
@@ -476,40 +483,6 @@ def assert_replay_matches_recording(state: Replayed) -> Replayed:
     return state
 
 
-# A scenario whose phases pass along the states defined here.
-type ErmScenario = Scenario[
-    Ready, Recording, Recorded, RecordingStopped, Replaying, Replayed, ReplayStopped
-]
-
-
-def offline_round_trip(
-    handler: type[BaseHTTPRequestHandler],
-    format: Format,
-    *requests: Request,
-    check_recording: PostStep[Recorded] = identity,
-) -> ErmScenario:
-    """Record `requests` against `handler`, stop it, then replay them and compare.
-
-    `check_recording` runs once the mocks are written, while ERM still records."""
-    idents = [sent.ident for sent in requests if sent.ident]
-    if not requests or len(idents) != len(requests):
-        raise InvalidRoundTripError(f"cannot round trip {requests!r}")
-    return Scenario(
-        setup=serve_upstream(handler),
-        launch_erm_record=launch_recorder("--format", format),
-        launch_record_requests=record_requests(*requests),
-        post_launch_record_requests=chain(
-            wait_for_mocks(format, *idents), check_recording
-        ),
-        stop_recording_erm=stop_recorder(),
-        post_stop_recording_erm=stop_upstream,
-        launch_erm_replay=launch_replayer("--format", format),
-        launch_replay_requests=replay_requests(*requests),
-        post_launch_replay_requests=assert_replay_matches_recording,
-        stop_replaying_erm=stop_replayer(),
-    )
-
-
 def _sort_header_names(response: Response) -> Response:
     # The sort is stable, so each name keeps its values in order.
     headers = sorted(response.headers, key=lambda header: header[0])
@@ -536,3 +509,68 @@ def _stop(process: ErmProcess, signum: int) -> None:
     status = process.stop(signum)
     if status != 0:
         raise ErmExitError(f"ERM exited with status {status}\n{process.logs()}")
+
+
+class Echo(BaseHTTPRequestHandler):
+    """Answers each request with its own body."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self) -> None:
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_GET
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+DEFAULT_REQUEST = Request("POST", "/", ident="default", body=b"default")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ErmScenario(
+    Scenario[
+        Ready, Recording, Recorded, RecordingStopped, Replaying, Replayed, ReplayStopped
+    ]
+):
+    """A scenario over the states defined here, with a default step for every phase.
+
+    By default it records `DEFAULT_REQUEST` against `Echo`, then replays what it recorded."""
+
+    setup: Step[Run, Ready] = serve_upstream(Echo)
+    launch_erm_record: Step[Ready, Recording] = launch_recorder()
+    launch_record_requests: Step[Recording, Recorded] = record_requests(DEFAULT_REQUEST)
+    stop_recording_erm: Step[Recorded, RecordingStopped] = stop_recorder()
+    launch_erm_replay: Step[RecordingStopped, Replaying] = launch_replayer()
+    launch_replay_requests: Step[Replaying, Replayed] = replay_recorded_requests
+    stop_replaying_erm: Step[Replayed, ReplayStopped] = stop_replayer()
+
+
+def offline_round_trip(
+    handler: type[BaseHTTPRequestHandler],
+    format: Format,
+    *requests: Request,
+    check_recording: PostStep[Recorded] = identity,
+) -> ErmScenario:
+    """Record `requests` against `handler`, stop it, then replay them and compare.
+
+    `check_recording` runs once the mocks are written, while ERM still records."""
+    idents = [sent.ident for sent in requests if sent.ident]
+    if not requests or len(idents) != len(requests):
+        raise InvalidRoundTripError(f"cannot round trip {requests!r}")
+    return ErmScenario(
+        setup=serve_upstream(handler),
+        launch_erm_record=launch_recorder("--format", format),
+        launch_record_requests=record_requests(*requests),
+        post_launch_record_requests=chain(
+            wait_for_mocks(format, *idents), check_recording
+        ),
+        post_stop_recording_erm=stop_upstream,
+        launch_erm_replay=launch_replayer("--format", format),
+        post_launch_replay_requests=assert_replay_matches_recording,
+    )
