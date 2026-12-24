@@ -9,3 +9,6 @@ mocks/*.json
 /result
 **/__pycache__
 /image
+/todo.md
+/bugs_codex.md
+/BUGS.md
