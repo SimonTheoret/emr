@@ -56,7 +56,7 @@ impl FSMatcher {
             let id = ex.give_id().clone();
             let duplicated = map.insert(id.clone(), ex);
             if duplicated.is_some() {
-                warn!(target: "erm::storage::fs_matcher",
+                warn!(
                     "Duplicated exchange with duplicated id '{:?}' detected at path '{:?}'",
                     id,
                     p.clone()

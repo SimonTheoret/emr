@@ -25,8 +25,6 @@ use tokio::{
 };
 use tracing::{Span, error, warn};
 
-const LOG_TARGET: &str = "erm::record";
-
 #[derive(Debug, Error)]
 pub enum RecordingStopped {
     #[error("record client init error: {0}")]
@@ -172,7 +170,7 @@ impl RecordingState {
         let save_exchange = move |body: Vec<TimedFrame>, end: BodyEnd| {
             let _entered = span.enter();
             if end.is_abrupt() {
-                warn!(target: LOG_TARGET,
+                warn!(
                     "response body of exchange {id} ended abruptly ({end:?}); saving the {} frames received",
                     body.len()
                 );
@@ -183,7 +181,7 @@ impl RecordingState {
             };
             let exchange = Exchange::new((erm_req, delay).into(), response, id);
             if let Err(error) = storage.save(exchange) {
-                error!(target: LOG_TARGET, "Error with exchange when saving: {error}");
+                error!("Error with exchange when saving: {error}");
             }
         };
         let body = BodyStreamWithAcc::new(rep.bytes_stream(), save_exchange);
