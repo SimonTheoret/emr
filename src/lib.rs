@@ -17,8 +17,8 @@ use crate::cli::FormatArg;
 pub use crate::{
     cli::{Args, Mode},
     ir::{
-        ERMRequestParts, ERMResponseParts, Exchange, FinalRequest, FinalResponse, Id, MethodIR,
-        TextOrBytes, TimedFrame, UriIR, VersionIR,
+        ERM_HEADER_NAME, ERMRequestParts, ERMResponseParts, Exchange, FinalRequest, FinalResponse,
+        Id, MethodIR, TextOrBytes, TimedFrame, UriIR, VersionIR,
     },
     record::record,
     replay::replay,

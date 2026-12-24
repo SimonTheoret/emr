@@ -34,6 +34,7 @@ uuid = { version = "1.29.3", features = ["v7"] }
 regex = "1.13.2"
 
 [dev-dependencies]
+criterion = "0.8.2"
 insta = "1.49.0"
 proptest = "1.9.0"
 
@@ -42,3 +43,7 @@ lto = "fat"
 
 [features]
 json = ["dep:serde_json"]
+
+[[bench]]
+name = "replay_timing"
+harness = false
