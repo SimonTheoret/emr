@@ -34,7 +34,7 @@ pub use headers::HeadersIR;
 pub use id::{Id, InvalidId};
 pub use method::MethodIR;
 pub use status_code::StatusCodeIR;
-use text_bytes::TextOrBytes;
+pub use text_bytes::TextOrBytes;
 pub use timed_frame::TimedFrame;
 pub use uri::UriIR;
 pub use url::UrlIR;

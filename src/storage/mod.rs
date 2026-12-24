@@ -1,5 +1,9 @@
 use ron::{de, ser::to_string_pretty};
-use std::{ffi::OsString, io, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+};
 
 #[cfg(feature = "json")]
 use serde_json::{from_slice, to_string_pretty as json_pretty_string};
@@ -81,6 +85,26 @@ fn serialize(ex: Exchange, format: Format) -> Result<String, SerializationError>
 }
 
 #[derive(Debug, Error)]
+pub enum WriteMockError {
+    #[error("could not serialize the exchange. Underlying issue: {0}")]
+    Serialization(#[from] SerializationError),
+    #[error("could not write to path '{1}'. Underlying issue: {0}")]
+    Write(io::Error, PathBuf),
+}
+
+/// Writes `exchange` into `dir` under the file name replay looks up, and returns that path.
+pub fn write_mock(
+    dir: &Path,
+    exchange: Exchange,
+    format: Format,
+) -> Result<PathBuf, WriteMockError> {
+    let path = dir.join(MockFileName::new(exchange.give_id(), format));
+    let content = serialize(exchange, format)?;
+    std::fs::write(&path, content).map_err(|err| WriteMockError::Write(err, path.clone()))?;
+    Ok(path)
+}
+
+#[derive(Debug, Error)]
 pub struct DeserializationError(Box<dyn Error>);
 impl std::fmt::Display for DeserializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -99,8 +123,56 @@ fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::{TextOrBytes, TimedFrame};
     use http::HeaderMap;
+    use std::time::Duration;
     use tempfile::TempDir;
+
+    #[test]
+    fn written_mock_loads_back_under_its_id() {
+        let exchange = || {
+            let mut exchange = Exchange::with_headers(
+                "frames-1",
+                HeaderMap::new().into(),
+                HeaderMap::new().into(),
+            );
+            exchange.response.body = vec![TimedFrame {
+                content: TextOrBytes::Text("chunk".to_owned()),
+                tslf: Duration::from_millis(3),
+            }];
+            exchange
+        };
+        let formats = [
+            Format::Ron,
+            #[cfg(feature = "json")]
+            Format::Json,
+        ];
+        for format in formats {
+            let dir = TempDir::new().unwrap();
+
+            let path = write_mock(dir.path(), exchange(), format).unwrap();
+
+            assert_eq!(path, dir.path().join(format!("frames-1.{format}")));
+            let matcher = FSMatcher::new(dir.path(), format).unwrap();
+            let id = Id::parse(b"frames-1").unwrap();
+            assert_eq!(matcher.matches(id), Some(&exchange()), "{format}");
+        }
+    }
+
+    #[test]
+    fn writing_a_mock_into_a_missing_dir_names_the_path() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("missing");
+        let exchange =
+            Exchange::with_headers("lost", HeaderMap::new().into(), HeaderMap::new().into());
+
+        let err = write_mock(&missing, exchange, Format::Ron).unwrap_err();
+
+        assert!(
+            matches!(&err, WriteMockError::Write(_, p) if *p == missing.join("lost.ron")),
+            "{err}"
+        );
+    }
 
     #[test]
     fn recorded_exchange_replays_from_one_file_in_the_mock_dir() {

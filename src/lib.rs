@@ -1,7 +1,7 @@
 //! Record/replay HTTP proxy. The `erm` binary is a thin CLI over this library.
 //!
 //! Modules stay private so `dead_code` keeps covering them: re-export an item
-//! here once the binary or a `tests/` file needs it.
+//! here once the binary, a `tests/` file or a `benches/` file needs it.
 
 use std::fmt::Display;
 
@@ -16,8 +16,13 @@ mod tracing;
 use crate::cli::FormatArg;
 pub use crate::{
     cli::{Args, Mode},
+    ir::{
+        ERMRequestParts, ERMResponseParts, Exchange, FinalRequest, FinalResponse, Id, MethodIR,
+        TextOrBytes, TimedFrame, UriIR, VersionIR,
+    },
     record::record,
     replay::replay,
+    storage::{WriteMockError, write_mock},
     tracing::init_tracing,
 };
 
