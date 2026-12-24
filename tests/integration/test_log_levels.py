@@ -6,11 +6,10 @@ from pathlib import Path
 
 from erm_test_support import erm, request, upstream, wait_for
 
-# Recording one exchange logs at info under each of these targets.
+# Recording one exchange logs the request and the written exchange at info.
 BINARY = "erm::serve"
-IR = "erm_ir::mock_file_name"
 RECORD = "erm_record::storage::fs_recorder"
-TARGETS = (BINARY, IR, RECORD)
+TARGETS = (BINARY, RECORD)
 
 
 class Hello(BaseHTTPRequestHandler):
@@ -56,7 +55,7 @@ class LogLevelsTest(unittest.TestCase):
         for rust_log, expected in (
             ("erm=warn", set()),
             ("erm=warn,erm_record=info", {RECORD}),
-            ("erm_ir=debug", set(TARGETS)),
+            ("erm_replay=debug", set(TARGETS)),
             ("hyper=debug", set(TARGETS)),
         ):
             with self.subTest(rust_log=rust_log):
