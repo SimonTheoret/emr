@@ -38,7 +38,8 @@ replay/matching exists as a library function but is not called from the request 
 - `nix build` builds the statically linked release binary; `nix build .#dockerImage` builds the
   container image.
 - `.github/workflows/ci.yml` runs formatting, Clippy, tests, compilation, Nix packaging, and the
-  Nix-built Docker image for pull requests and pushes to `main`.
+  Nix-built Docker image for pull requests and pushes to `main`. Its `replay-timing` job runs
+  `scripts/bench-compare.sh` against the PR's base branch, or on `main` against the previous commit.
 - `nix build .#checks.<system>.python-lint` runs ruff and ty (configured in `ruff.toml` and
   `ty.toml`) on every Python script; CI runs it too.
 - `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `flake.nix`, `ci.yml`,
