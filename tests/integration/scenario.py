@@ -190,7 +190,8 @@ class Scenario[
     """The step of each phase, in order; each takes what the previous one returned.
 
     The type parameters are the states between the main phases, so a test may use its
-    own. Teardown always runs, on the last state reached."""
+    own. `ErmScenario` has a default for every phase. Teardown always runs, on the last
+    state reached."""
 
     setup: Step[Run, SetUp]
     launch_erm_record: Step[SetUp, RecorderUp]
@@ -433,6 +434,12 @@ def replay_requests(*requests: Request) -> Step[Replaying, Replayed]:
     return step
 
 
+def replay_recorded_requests(replaying: Replaying) -> Replayed:
+    """Send the recorded requests again, in order, to the replaying ERM."""
+    recorded = (exchange.request for exchange in replaying.recorded)
+    return replay_requests(*recorded)(replaying)
+
+
 def stop_replayer(signum: int = signal.SIGTERM) -> Step[Replayed, ReplayStopped]:
     """Send `signum` to the replaying ERM and require a zero exit status."""
 
@@ -463,3 +470,43 @@ def _stop(process: ErmProcess, signum: int) -> None:
     status = process.stop(signum)
     if status != 0:
         raise ErmExitError(f"ERM exited with status {status}\n{process.logs()}")
+
+
+class Echo(BaseHTTPRequestHandler):
+    """Answers each request with its own body."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self) -> None:
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_GET
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+DEFAULT_REQUEST = Request("POST", "/", ident="default", body=b"default")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ErmScenario(
+    Scenario[
+        Ready, Recording, Recorded, RecordingStopped, Replaying, Replayed, ReplayStopped
+    ]
+):
+    """A scenario over the states defined here, with a default step for every phase.
+
+    By default it records `DEFAULT_REQUEST` against `Echo`, then replays what it recorded."""
+
+    setup: Step[Run, Ready] = serve_upstream(Echo)
+    launch_erm_record: Step[Ready, Recording] = launch_recorder()
+    launch_record_requests: Step[Recording, Recorded] = record_requests(DEFAULT_REQUEST)
+    stop_recording_erm: Step[Recorded, RecordingStopped] = stop_recorder()
+    launch_erm_replay: Step[RecordingStopped, Replaying] = launch_replayer()
+    launch_replay_requests: Step[Replaying, Replayed] = replay_recorded_requests
+    stop_replaying_erm: Step[Replayed, ReplayStopped] = stop_replayer()
