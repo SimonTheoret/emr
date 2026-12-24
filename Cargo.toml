@@ -1,40 +1,56 @@
 [package]
 name = "erm"
 version = "0.1.0"
+edition.workspace = true
+
+[workspace]
+resolver = "3"
+
+[workspace.package]
 edition = "2024"
 
-[lints.rust]
+[workspace.dependencies]
+bytes = { version = "1.12.1", features = ["serde"] }
+eyre = "0.6.14"
+futures = "0.3.34"
+http = "1.5.0"
+reqwest = { version = "0.13.4", features = ["http2", "rustls", "stream"] }
+tempfile = "3.23.0"
+thiserror = "2.0.21"
+tokio = "1.53.1"
+tracing = "0.1.44"
+url = { version = "2.5.8", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 dead_code = "deny"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["macros"] }
-bytes = { version = "1.12.1", features = ["serde"] }
+bytes.workspace = true
 clap = { version = "4.6.6", features = ["derive"] }
 dir_walker = "0.1.9"
-eyre = "0.6.14"
-futures = "0.3.34"
-http = "1.5.0"
-http-body = "1.1.0"
-http-body-util = "0.1.5"
-reqwest = { version = "0.13.4", features = ["http2", "rustls", "stream"] }
+eyre.workspace = true
+futures.workspace = true
+http.workspace = true
+reqwest.workspace = true
 ron = "0.12.2"
 serde = { version = "1.0.229", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["full"] }
-tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["trace"] }
-tracing = "0.1.44"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tower-http = { version = "0.6.11", features = ["trace"] }
+tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-url = { version = "2.5.8", features = ["serde"] }
-tempfile = "3.23.0"
+url.workspace = true
+tempfile.workspace = true
 ahash = "0.8.15"
-tokio-util = "0.7.20"
 serde_json = {version = "1.0.156", optional = true}
 uuid = { version = "1.29.3", features = ["v7"] }
 regex = "1.13.2"
 
 [dev-dependencies]
-insta = "1.49.0"
 proptest = "1.9.0"
 
 [profile.release]
