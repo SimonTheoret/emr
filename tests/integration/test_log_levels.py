@@ -53,8 +53,9 @@ def give_logged_targets(rust_log: str) -> set[str]:
 class LogLevelsTest(unittest.TestCase):
     def test_workspace_crates_share_a_level_unless_a_directive_names_them(self) -> None:
         for rust_log, expected in (
-            ("erm=warn", set()),
-            ("erm=warn,erm_record=info", {RECORD}),
+            ("warn", set()),
+            ("warn,erm_record=info", {RECORD}),
+            ("erm=warn", {RECORD}),
             ("erm_replay=debug", set(TARGETS)),
             ("hyper=debug", set(TARGETS)),
         ):

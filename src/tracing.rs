@@ -7,8 +7,9 @@ use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
 };
 
-/// Target prefix of this binary and of every erm-* library crate.
-const WORKSPACE_TARGET: &str = "erm";
+/// Targets of this binary and of the erm-* library crates. Each gets its own directive, since a
+/// directive for `erm` alone would also match the others by prefix.
+const WORKSPACE_TARGETS: [&str; 4] = ["erm", "erm_ir", "erm_record", "erm_replay"];
 const DEFAULT_LEVEL: LevelFilter = LevelFilter::INFO;
 
 pub enum TracingOutputStyle {
@@ -42,7 +43,7 @@ fn init_tracing_compact(env_filter: EnvFilter) {
 }
 
 /// Filter for `rust_log` (`RUST_LOG` syntax) where the workspace crates share the global level
-/// (`--debug`, else `rust_log`'s, else info) unless a directive names them, e.g. `erm_ir=debug`.
+/// (`--debug`, else `rust_log`'s, else info) unless a directive names them, e.g. `erm=debug`.
 /// Like `EnvFilter`, falls back to info for every target when `rust_log` has no valid directive.
 fn give_env_filter(rust_log: &str, debug: bool) -> EnvFilter {
     // Parsed as EnvFilter parses them, so the directives it ignores are ignored here too.
@@ -62,10 +63,12 @@ fn give_env_filter(rust_log: &str, debug: bool) -> EnvFilter {
             .find_map(|directive| directive.to_string().parse::<LevelFilter>().ok())
     };
     let workspace = global.unwrap_or(DEFAULT_LEVEL);
+    let workspace_directives = WORKSPACE_TARGETS.map(|target| format!("{target}={workspace}"));
     let global_directive = global.map(|level| level.to_string()).unwrap_or_default();
     // A later directive for the same target replaces an earlier one, and a longer target wins.
     EnvFilter::builder().parse_lossy(format!(
-        "{WORKSPACE_TARGET}={workspace},{rust_log},{global_directive}"
+        "{},{rust_log},{global_directive}",
+        workspace_directives.join(",")
     ))
 }
 
@@ -82,6 +85,7 @@ pub fn init_tracing(style: TracingOutputStyle, debug: bool) {
 mod tests {
     use super::*;
     use proptest::{prelude::*, sample::select};
+    use std::{fs, path::Path};
     use tracing::{
         Level, Metadata, Subscriber,
         callsite::{Callsite, Identifier},
@@ -99,7 +103,6 @@ mod tests {
         LevelFilter::DEBUG,
         LevelFilter::TRACE,
     ];
-    const LIBRARIES: [&str; 3] = ["erm_ir", "erm_record", "erm_replay"];
     const DEPENDENCY: &str = "hyper";
 
     /// Lets the tests build event metadata without registering it, so tracing's global interest
@@ -148,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn levels_without_workspace_directives() {
+    fn levels_for_sample_rust_log_values() {
         use LevelFilter as L;
         // Targets: erm, erm_ir, erm_record::storage, erm_replay, hyper.
         for (rust_log, debug, expected) in [
@@ -185,7 +188,7 @@ mod tests {
             (
                 "erm=info",
                 true,
-                [L::INFO, L::INFO, L::INFO, L::INFO, L::DEBUG],
+                [L::INFO, L::DEBUG, L::DEBUG, L::DEBUG, L::DEBUG],
             ),
         ] {
             let targets = [
@@ -203,6 +206,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn workspace_targets_name_every_workspace_crate() {
+        let members = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+        let mut crates: Vec<String> = fs::read_dir(members)
+            .unwrap()
+            .map(|member| fs::read_to_string(member.unwrap().path().join("Cargo.toml")).unwrap())
+            .map(|manifest| {
+                let name = manifest
+                    .lines()
+                    .find_map(|line| line.strip_prefix("name = "));
+                name.unwrap().trim_matches('"').replace('-', "_")
+            })
+            .chain([env!("CARGO_CRATE_NAME").to_owned()])
+            .collect();
+        crates.sort();
+        let mut targets = WORKSPACE_TARGETS.to_vec();
+        targets.sort();
+        assert_eq!(crates, targets);
+    }
+
     proptest! {
         #[test]
         fn workspace_follows_global_level(global in select(&LEVELS[..]), debug: bool) {
@@ -216,39 +239,17 @@ mod tests {
         }
 
         #[test]
-        fn erm_directive_sets_every_workspace_crate(
+        fn crate_directive_overrides_only_that_crate(
             global in select(&LEVELS[..]),
-            erm in select(&LEVELS[..]),
-            debug: bool,
-        ) {
-            let [binary, ir, record, replay] = give_levels(
-                &format!("{global},erm={erm}"),
-                debug,
-                ["erm::serve", "erm_ir", "erm_record", "erm_replay"],
-            );
-            prop_assert_eq!([binary, ir, record, replay], [erm; 4]);
-        }
-
-        #[test]
-        fn library_directive_overrides_only_that_library(
-            global in select(&LEVELS[..]),
-            erm in select(&LEVELS[..]),
-            library in select(&LIBRARIES[..]),
+            workspace_crate in select(&WORKSPACE_TARGETS[..]),
             level in select(&LEVELS[..]),
-            library_first: bool,
             debug: bool,
         ) {
-            let directives = [format!("erm={erm}"), format!("{library}={level}")];
-            let [first, second] = if library_first {
-                [&directives[1], &directives[0]]
-            } else {
-                [&directives[0], &directives[1]]
-            };
-            let rust_log = format!("{global},{first},{second}");
-            let [binary, ir, record, replay] =
-                give_levels(&rust_log, debug, ["erm", "erm_ir", "erm_record", "erm_replay"]);
-            for (target, actual) in [("erm", binary), ("erm_ir", ir), ("erm_record", record), ("erm_replay", replay)] {
-                let expected = if target == library { level } else { erm };
+            let shared = if debug { LevelFilter::DEBUG } else { global };
+            let rust_log = format!("{global},{workspace_crate}={level}");
+            let levels = give_levels(&rust_log, debug, WORKSPACE_TARGETS);
+            for (target, actual) in WORKSPACE_TARGETS.into_iter().zip(levels) {
+                let expected = if target == workspace_crate { level } else { shared };
                 prop_assert_eq!(actual, expected, "target {} for RUST_LOG={:?}", target, rust_log);
             }
         }
