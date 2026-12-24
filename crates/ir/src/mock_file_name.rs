@@ -1,17 +1,19 @@
 use std::{ffi::OsString, path::Path};
 use tracing::{Level, instrument};
 
-use crate::{Format, ir::Id};
+use crate::{Format, Id};
 
-pub(super) struct MockFileName(OsString);
+pub const STAGING_DIR: &str = ".erm-staging";
+
+pub struct MockFileName(OsString);
 
 impl MockFileName {
     #[instrument(level = Level::INFO)]
-    pub(super) fn new(id: &Id, format: Format) -> Self {
+    pub fn new(id: &Id, format: Format) -> Self {
         Self(format!("{}.{}", id.as_str(), format).into())
     }
 
-    pub(super) fn into_os_string(self) -> OsString {
+    pub fn into_os_string(self) -> OsString {
         self.0
     }
 }

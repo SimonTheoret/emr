@@ -1,5 +1,4 @@
 use std::{
-    convert::Infallible,
     fmt::Display,
     mem::take,
     option::Option,
@@ -9,11 +8,10 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{Stream, StreamExt, stream};
+use futures::Stream;
 use thiserror::Error;
-use tokio::time::sleep;
 
-use super::{TextOrBytes, TimedFrame};
+use ir::{TextOrBytes, TimedFrame};
 
 /// How far a proxied body was read before it was dropped.
 /// `Unread` is normal: servers skip the body of HEAD, 1xx, 204 and 304 responses.
@@ -111,28 +109,13 @@ where
     }
 }
 
-pub struct BodyStreamWithDelayIR(axum::body::Body);
-
-impl BodyStreamWithDelayIR {
-    pub fn new(frames: Vec<TimedFrame>) -> Self {
-        Self(axum::body::Body::from_stream(stream::iter(frames).then(
-            |frame| async move {
-                if !frame.tslf.is_zero() {
-                    sleep(frame.tslf).await;
-                }
-                Ok::<_, Infallible>(frame.content)
-            },
-        )))
-    }
-    pub fn stream(self) -> axum::body::Body {
-        self.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures::{FutureExt, stream::BoxStream};
+    use futures::{
+        FutureExt, StreamExt,
+        stream::{self, BoxStream},
+    };
     use std::{io, sync::mpsc};
 
     type Item = Result<Bytes, io::Error>;

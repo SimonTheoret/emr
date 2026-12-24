@@ -3,10 +3,8 @@ use eyre::{Result, bail};
 use std::path::PathBuf;
 use url::Url;
 
-use crate::{
-    ir::{HeaderNameIR, UrlIR},
-    storage::{HeaderNamePattern, QueryRule, RedactionError, Redactions},
-};
+use ir::{HeaderNameIR, UrlIR};
+use record::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
 
 #[derive(Debug, Clone, ValueEnum, Default, Copy)]
 pub enum FormatArg {
@@ -176,11 +174,11 @@ fn parse_destination(value: &str) -> Result<UrlIR> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::HeaderNameError;
     use clap::{
         CommandFactory,
         error::{ContextKind, ContextValue, ErrorKind},
     };
+    use ir::HeaderNameError;
 
     /// Asserts that parsing failed because `arg`'s value parser rejected `value` with an `E`.
     fn assert_rejected_by<E: std::error::Error + 'static>(

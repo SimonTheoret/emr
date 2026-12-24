@@ -3,7 +3,7 @@ use std::str::FromStr;
 use regex::{Regex, RegexBuilder};
 
 use super::RedactionError;
-use crate::ir::{ERM_HEADER_NAME, Exchange, HeaderNameIR};
+use ir::{ERM_HEADER_NAME, Exchange, HeaderNameIR};
 
 /// Headers dropped from both the request and the response.
 ///
@@ -68,8 +68,8 @@ impl FromStr for HeaderNamePattern {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::HeadersIR;
     use http::{HeaderMap, HeaderValue};
+    use ir::HeadersIR;
 
     fn headers(pairs: &[(&'static str, &'static str)]) -> HeadersIR {
         let mut map = HeaderMap::new();

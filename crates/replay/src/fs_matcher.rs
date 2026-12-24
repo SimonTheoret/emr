@@ -4,11 +4,8 @@ use ahash::AHashMap;
 use dir_walker::Walker;
 use tracing::warn;
 
-use super::{Matcher, MockFileName, STAGING_DIR, StorageMatcherError, deserialize};
-use crate::{
-    Format,
-    ir::{Exchange, Id},
-};
+use super::{Matcher, StorageMatcherError};
+use ir::{Exchange, Format, Id, MockFileName, STAGING_DIR, deserialize};
 
 pub struct FSMatcher {
     map: AHashMap<Id, Exchange>,
@@ -79,8 +76,8 @@ impl Matcher for FSMatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ir::InvalidId, storage::serialize};
     use http::HeaderMap;
+    use ir::{InvalidId, serialize};
     use tempfile::TempDir;
 
     #[test]
@@ -114,11 +111,7 @@ mod tests {
     fn write_exchange(path: &Path, id: &str) -> Id {
         let exchange = Exchange::with_headers(id, HeaderMap::new().into(), HeaderMap::new().into());
         let id = exchange.give_id().clone();
-        std::fs::write(
-            path,
-            crate::storage::serialize(exchange, Format::Ron).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(path, serialize(exchange, Format::Ron).unwrap()).unwrap();
         id
     }
 

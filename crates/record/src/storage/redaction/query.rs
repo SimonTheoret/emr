@@ -5,7 +5,7 @@ use regex::Regex;
 use url::form_urlencoded;
 
 use super::RedactionError;
-use crate::ir::{Exchange, UriIR, UrlIR};
+use ir::{Exchange, UriIR, UrlIR};
 
 /// Rules applied to the query of the request URI and of the upstream URL.
 #[derive(Debug)]

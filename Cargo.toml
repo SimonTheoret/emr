@@ -1,44 +1,62 @@
 [package]
 name = "erm"
 version = "0.1.0"
+edition.workspace = true
+
+[workspace]
+members = ["crates/ir", "crates/record", "crates/replay"]
+resolver = "3"
+
+[workspace.package]
 edition = "2024"
 
-[lints.rust]
-dead_code = "deny"
-
-[dependencies]
-axum = { version = "0.8.9", features = ["macros"] }
+[workspace.dependencies]
+# Packages are named erm-* so RUST_LOG directives for their targets (erm_ir, …) cannot
+# also match a dependency by prefix, as `ir` would match `iroh`.
+ir = { path = "crates/ir", package = "erm-ir" }
 bytes = { version = "1.12.1", features = ["serde"] }
-clap = { version = "4.6.6", features = ["derive"] }
-dir_walker = "0.1.9"
 eyre = "0.6.14"
 futures = "0.3.34"
 http = "1.5.0"
-http-body = "1.1.0"
-http-body-util = "0.1.5"
 reqwest = { version = "0.13.4", features = ["http2", "rustls", "stream"] }
-ron = "0.12.2"
-serde = { version = "1.0.229", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["full"] }
-tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["trace"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-url = { version = "2.5.8", features = ["serde"] }
 tempfile = "3.23.0"
-ahash = "0.8.15"
-tokio-util = "0.7.20"
-serde_json = {version = "1.0.156", optional = true}
+thiserror = "2.0.21"
+tokio = "1.53.1"
+tracing = "0.1.44"
+url = { version = "2.5.8", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+dead_code = "deny"
+
+[dependencies]
+ir.workspace = true
+record = { path = "crates/record", package = "erm-record" }
+replay = { path = "crates/replay", package = "erm-replay" }
+axum = { version = "0.8.9", features = ["macros"] }
+bytes.workspace = true
+clap = { version = "4.6.6", features = ["derive"] }
+eyre.workspace = true
+futures.workspace = true
+http.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tower-http = { version = "0.6.11", features = ["trace"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+url.workspace = true
 uuid = { version = "1.29.3", features = ["v7"] }
-regex = "1.13.2"
 
 [dev-dependencies]
-insta = "1.49.0"
 proptest = "1.9.0"
+tempfile.workspace = true
+toml_edit = { version = "0.25.19", default-features = false, features = ["parse"] }
 
 [profile.release]
 lto = "fat"
 
 [features]
-json = ["dep:serde_json"]
+json = ["ir/json"]

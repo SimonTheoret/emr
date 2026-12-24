@@ -81,7 +81,7 @@ jobs:
             target
           key: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'flake.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
-      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo clippy --all-targets --all-features
+      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo clippy --workspace --all-targets --all-features
 
   test:
     name: cargo test
@@ -95,10 +95,13 @@ jobs:
       - *install-nix
       - *devshell-cache
       - *cargo-cache
-      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test
+      - name: Check independent builds and dependency boundaries
+        run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command just check-workspace
+      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test --workspace
+      - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test --workspace --all-features
 
   windows-build:
-    name: cargo build --all-targets (${{ matrix.runner }})
+    name: cargo build --workspace --all-targets (${{ matrix.runner }})
     needs: [fmt, actionlint, clippy, test]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -114,7 +117,7 @@ jobs:
       - *cargo-cache
       - name: Build on Windows
         if: runner.os == 'Windows'
-        run: cargo build --all-targets
+        run: cargo build --workspace --all-targets
 
   macos-build:
     name: nix package (aarch64-darwin)

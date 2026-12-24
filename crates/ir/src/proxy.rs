@@ -1,7 +1,5 @@
 use http::{HeaderMap, HeaderName};
 
-use crate::ir::{UriIR, UrlIR};
-
 const HOP_BY_HOP_HEADERS: &[&str] = &[
     "connection",
     "keep-alive",
@@ -14,17 +12,7 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
-/// Prefix an incoming origin-form path with the destination's base path.
-pub(crate) fn upstream_url(destination: &UrlIR, uri: &UriIR) -> UrlIR {
-    let mut upstream: UrlIR = destination.clone();
-    let mut path: String = destination.path().trim_end_matches('/').to_owned();
-    path.push_str(uri.path());
-    upstream.set_path(&path);
-    upstream.set_query(uri.query());
-    upstream
-}
-
-pub(crate) fn sanitize_headers(headers: &mut HeaderMap) {
+pub fn sanitize_headers(headers: &mut HeaderMap) {
     let connection_headers: Vec<HeaderName> = headers
         .get_all("connection")
         .iter()
@@ -54,4 +42,33 @@ fn trim_ascii_whitespace(mut value: &[u8]) -> &[u8] {
         value = &value[..value.len() - 1];
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_connection_specific_headers_and_preserves_repeated_values() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("connection", "X-First ,  x-second"),
+            ("connection", "x-third"),
+            ("x-first", "1"),
+            ("x-second", "2"),
+            ("x-third", "3"),
+            ("host", "upstream"),
+            ("transfer-encoding", "chunked"),
+            ("content-length", "0"),
+            ("set-cookie", "a=1"),
+            ("set-cookie", "b=2"),
+        ] {
+            headers.append(name, value.parse().unwrap());
+        }
+
+        sanitize_headers(&mut headers);
+        assert_eq!(headers.len(), 2);
+        let cookies: Vec<_> = headers.get_all("set-cookie").iter().collect();
+        assert_eq!(cookies, ["a=1", "b=2"]);
+    }
 }

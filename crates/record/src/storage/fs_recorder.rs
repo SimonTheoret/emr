@@ -1,5 +1,5 @@
-use super::{MockFileName, Recorder, Redactions, STAGING_DIR, StorageRecorderError};
-use crate::{Format, ir::Exchange};
+use super::{Recorder, Redactions, StorageRecorderError};
+use ir::{Exchange, Format, MockFileName, STAGING_DIR};
 use std::{
     any::Any,
     fs::{create_dir_all, remove_dir_all, write},
@@ -74,7 +74,7 @@ impl FSRecorder {
         let f = move |dir_ref: &Path, mut ex: Exchange| -> Result<(), StorageRecorderError> {
             redactions.apply(&mut ex);
             let fname = MockFileName::new(ex.give_id(), format);
-            let content = crate::storage::serialize(ex, format)?;
+            let content = ir::serialize(ex, format)?;
             let tmp_path = staging_dir.path().join(&fname);
             write(&tmp_path, &content)
                 .map_err(|err| StorageRecorderError::WriteIssue(err, tmp_path.clone()))?;
@@ -119,8 +119,9 @@ impl Recorder for FSRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ir::HeadersIR, storage::QueryRule};
+    use crate::storage::QueryRule;
     use http::{HeaderMap, HeaderValue};
+    use ir::HeadersIR;
     use tempfile::TempDir;
 
     fn exchange(id: &str) -> Exchange {
@@ -226,7 +227,7 @@ mod tests {
         writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
-        let headers = crate::storage::deserialize(&written, Format::Ron)
+        let headers = ir::deserialize(&written, Format::Ron)
             .unwrap()
             .request
             .parts
@@ -267,7 +268,7 @@ mod tests {
         writer.wait().unwrap();
 
         let written = std::fs::read(dir.path().join(MockFileName::new(&id, Format::Ron))).unwrap();
-        let exchange = crate::storage::deserialize(&written, Format::Ron).unwrap();
+        let exchange = ir::deserialize(&written, Format::Ron).unwrap();
         assert_eq!(
             exchange.request.parts.uri.to_string(),
             "/path?token=REDACTED&q=1"

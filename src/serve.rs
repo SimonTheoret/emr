@@ -1,16 +1,78 @@
 use axum::{
     Router,
-    extract::Request,
-    handler::Handler,
+    body::Body,
+    extract::{Request, State},
+    response::{IntoResponse, Response},
     routing::{any, get},
 };
-use http::StatusCode;
+use http::{HeaderMap, StatusCode};
+use reqwest::ResponseBuilderExt;
 use tokio::signal;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, Span, field::Empty, field::debug, info, info_span};
 use uuid::Uuid;
 
-use crate::ir::ERM_HEADER_NAME;
+use ir::{ERM_HEADER_NAME, ERMRequest, ERMResponseParts, Id, InvalidId, sanitize_headers};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum RequestError {
+    #[error("error when converting the request body to bytes. Body too big: {}", 0)]
+    BodyTooBig(#[from] axum::Error),
+    #[error("'x-erm-id' header is missing")]
+    ErrorMissingHeader,
+    #[error(transparent)]
+    InvalidId(#[from] InvalidId),
+}
+
+pub async fn convert_request(req: Request) -> Result<ERMRequest, RequestError> {
+    let (parts, body_req) = req.into_parts();
+
+    let http::request::Parts {
+        method,
+        version,
+        mut headers,
+        uri,
+        ..
+    } = parts;
+    let id = headers
+        .remove(ERM_HEADER_NAME)
+        .ok_or(RequestError::ErrorMissingHeader)?;
+    let id = Id::parse(id.as_bytes())?;
+    let body = axum::body::to_bytes(body_req, usize::MAX).await?;
+    Ok(ERMRequest {
+        body,
+        method: method.into(),
+        version: version.into(),
+        headers: headers.into(),
+        uri: uri.into(),
+        id,
+    })
+}
+
+pub struct ERMResponse<S> {
+    pub parts: ERMResponseParts,
+    pub body: S,
+}
+
+impl<S> IntoResponse for ERMResponse<S>
+where
+    S: futures::TryStream<Ok = bytes::Bytes> + Send + 'static,
+    S::Error: Into<axum::BoxError>,
+{
+    fn into_response(self) -> Response {
+        let mut response = Response::builder()
+            .status(self.parts.status)
+            .version(self.parts.version.into())
+            .url(self.parts.url.0);
+        let mut headers: HeaderMap = self.parts.headers.into();
+        sanitize_headers(&mut headers);
+        *response.headers_mut().expect("invalid response metadata") = headers;
+        response
+            .body(Body::from_stream(self.body))
+            .expect("Error when building a response")
+    }
+}
 
 /// Root span for every HTTP exchange. It covers the handler, the streamed
 /// response body and the tasks/threads that inherit it. `id` is the
@@ -75,21 +137,37 @@ async fn health() -> StatusCode {
     StatusCode::OK
 }
 
-pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A> + Copy>(
-    port: u16,
-    state: A,
-    handler: F,
-) {
-    let app = Router::new()
-        .route("/", any(handler))
+pub fn router<S, F, R>(
+    state: S,
+    handler: impl Fn(S, Request) -> F + Copy + Send + Sync + 'static,
+) -> Router
+where
+    S: Clone + Sync + Send + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: IntoResponse,
+{
+    let adapt = move |State(state): State<S>, req: Request| handler(state, req);
+    Router::new()
+        .route("/", any(adapt))
         .route("/__health", get(health))
-        .route("/{*wildcard}", any(handler))
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(request_span)
-                .on_response(DefaultOnResponse::new().level(Level::INFO)),
-        )
-        .with_state(state.clone());
+        .route("/{*wildcard}", any(adapt))
+        .with_state(state)
+}
+
+pub async fn serve<S, F, R>(
+    port: u16,
+    state: S,
+    handler: impl Fn(S, Request) -> F + Copy + Send + Sync + 'static,
+) where
+    S: Clone + Sync + Send + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: IntoResponse,
+{
+    let app = router(state, handler).layer(
+        TraceLayer::new_for_http()
+            .make_span_with(request_span)
+            .on_response(DefaultOnResponse::new().level(Level::INFO)),
+    );
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
         .await
@@ -99,4 +177,12 @@ pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("serving init error");
+}
+
+#[cfg(test)]
+pub async fn serve_on_loopback(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/")
 }

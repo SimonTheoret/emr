@@ -1,0 +1,23 @@
+[package]
+name = "erm-replay"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ir.workspace = true
+bytes.workspace = true
+futures.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ahash = "0.8.15"
+dir_walker = "0.1.9"
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+http.workspace = true
+ir = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
