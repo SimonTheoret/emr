@@ -4,3 +4,4 @@
 
 mod graceful_shutdown;
 mod harness;
+mod record_replay;

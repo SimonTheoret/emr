@@ -6,11 +6,16 @@
 use std::path::PathBuf;
 
 use axum::Router;
+use erm::Format;
+use ir::{Id, MockFileName};
+use rustix::process::Signal;
 use tempfile::TempDir;
 
 use super::{
-    erm::{Erm, Mode},
+    erm::{Erm, Mode, Port},
+    http::{Exchange, Request},
     upstream::Upstream,
+    wait::wait_until,
 };
 
 /// What every phase of a scenario shares: a private workdir holding the mock dir.
@@ -29,6 +34,37 @@ pub struct Recording {
     pub erm: Erm,
     pub upstream: Upstream,
     pub run: Run,
+}
+
+/// The recording ERM has answered every request and still runs.
+pub struct Recorded {
+    pub erm: Erm,
+    pub upstream: Upstream,
+    pub run: Run,
+    pub recorded: Vec<Exchange>,
+}
+
+/// The recording ERM has exited.
+pub struct RecordingStopped {
+    pub upstream: Upstream,
+    pub run: Run,
+    pub recorded: Vec<Exchange>,
+}
+
+/// ERM is replaying.
+pub struct Replaying {
+    pub erm: Erm,
+    pub upstream: Upstream,
+    pub run: Run,
+    pub recorded: Vec<Exchange>,
+}
+
+/// The replaying ERM has answered every request and still runs.
+pub struct Replayed {
+    pub erm: Erm,
+    pub upstream: Upstream,
+    pub run: Run,
+    pub replayed: Vec<Exchange>,
 }
 
 impl Run {
@@ -63,4 +99,113 @@ impl Ready {
         let erm = Erm::launch(Mode::Record, &run.mock_dir(), &args).await;
         Recording { erm, upstream, run }
     }
+}
+
+impl Recording {
+    /// Sends `requests` in order to the recording ERM.
+    pub async fn record_requests(self, requests: impl IntoIterator<Item = Request>) -> Recorded {
+        let Recording { erm, upstream, run } = self;
+        let recorded = send_all(erm.port, requests).await;
+        Recorded {
+            erm,
+            upstream,
+            run,
+            recorded,
+        }
+    }
+}
+
+impl Recorded {
+    /// Waits until the mock dir holds the `format` mock of each of `ids`.
+    pub async fn wait_for_mocks(self, format: Format, ids: &[Id]) -> Recorded {
+        for id in ids {
+            let mock = self.run.mock_dir().join(MockFileName::new(id, format));
+            let statuses: Vec<_> = self
+                .recorded
+                .iter()
+                .filter(|exchange| exchange.request.id == *id)
+                .map(|exchange| exchange.response.status)
+                .collect();
+            let what = format!("{} is recorded; ERM answered {statuses:?}", mock.display());
+            wait_until(&what, async || mock.is_file()).await;
+        }
+        self
+    }
+
+    /// Sends `signal` to the recording ERM and requires a zero exit status.
+    pub async fn stop_recorder(self, signal: Signal) -> RecordingStopped {
+        let Recorded {
+            erm,
+            upstream,
+            run,
+            recorded,
+        } = self;
+        erm.stop(signal).await;
+        RecordingStopped {
+            upstream,
+            run,
+            recorded,
+        }
+    }
+}
+
+impl RecordingStopped {
+    /// Stops the upstream, so that nothing answers on its port.
+    pub async fn stop_upstream(mut self) -> RecordingStopped {
+        self.upstream.stop().await;
+        self
+    }
+
+    /// Starts ERM replaying the recorded mocks, with extra CLI `args`.
+    pub async fn launch_replayer(self, args: &[&str]) -> Replaying {
+        let RecordingStopped {
+            upstream,
+            run,
+            recorded,
+        } = self;
+        let erm = Erm::launch(Mode::Replay, &run.mock_dir(), args).await;
+        Replaying {
+            erm,
+            upstream,
+            run,
+            recorded,
+        }
+    }
+}
+
+impl Replaying {
+    /// Sends the recorded requests again, in order, to the replaying ERM.
+    pub async fn replay_recorded_requests(self) -> Replayed {
+        let Replaying {
+            erm,
+            upstream,
+            run,
+            recorded,
+        } = self;
+        let requests = recorded.into_iter().map(|exchange| exchange.request);
+        let replayed = send_all(erm.port, requests).await;
+        Replayed {
+            erm,
+            upstream,
+            run,
+            replayed,
+        }
+    }
+}
+
+impl Replayed {
+    /// Sends `signal` to the replaying ERM and requires a zero exit status, ending the scenario.
+    pub async fn stop_replayer(self, signal: Signal) {
+        self.erm.stop(signal).await;
+        drop((self.upstream, self.run));
+    }
+}
+
+async fn send_all(port: Port, requests: impl IntoIterator<Item = Request>) -> Vec<Exchange> {
+    let mut exchanges = Vec::new();
+    for request in requests {
+        let response = request.send(port).await;
+        exchanges.push(Exchange { request, response });
+    }
+    exchanges
 }
