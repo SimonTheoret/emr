@@ -53,6 +53,7 @@ uuid = { version = "1.29.3", features = ["v7"] }
 [dev-dependencies]
 proptest = "1.9.0"
 tempfile.workspace = true
+toml_edit = { version = "0.25.19", default-features = false, features = ["parse"] }
 
 [profile.release]
 lto = "fat"

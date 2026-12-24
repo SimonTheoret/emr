@@ -86,6 +86,7 @@ mod tests {
     use super::*;
     use proptest::{prelude::*, sample::select};
     use std::{fs, path::Path};
+    use toml_edit::{DocumentMut, Item};
     use tracing::{
         Level, Metadata, Subscriber,
         callsite::{Callsite, Identifier},
@@ -206,19 +207,31 @@ mod tests {
         }
     }
 
+    fn read_manifest(dir: &Path) -> DocumentMut {
+        fs::read_to_string(dir.join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    /// The name the manifest's library compiles to, which prefixes its log targets.
+    fn give_library_crate_name(manifest: &DocumentMut) -> String {
+        let library_name = manifest.get("lib").and_then(|library| library.get("name"));
+        let name = library_name.or_else(|| manifest["package"].get("name"));
+        name.and_then(Item::as_str).unwrap().replace('-', "_")
+    }
+
     #[test]
     fn workspace_targets_name_every_workspace_crate() {
-        let members = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
-        let mut crates: Vec<String> = fs::read_dir(members)
-            .unwrap()
-            .map(|member| fs::read_to_string(member.unwrap().path().join("Cargo.toml")).unwrap())
-            .map(|manifest| {
-                let name = manifest
-                    .lines()
-                    .find_map(|line| line.strip_prefix("name = "));
-                name.unwrap().trim_matches('"').replace('-', "_")
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let workspace = read_manifest(root);
+        let members = workspace["workspace"]["members"].as_array().unwrap();
+        let mut crates: Vec<String> = members
+            .iter()
+            .map(|member| {
+                give_library_crate_name(&read_manifest(&root.join(member.as_str().unwrap())))
             })
-            .chain([env!("CARGO_CRATE_NAME").to_owned()])
+            .chain([give_library_crate_name(&workspace)])
             .collect();
         crates.sort();
         let mut targets = WORKSPACE_TARGETS.to_vec();
