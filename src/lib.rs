@@ -6,7 +6,6 @@
 pub use ir::Format;
 
 mod cli;
-mod fs_matcher;
 mod record;
 mod replay;
 mod response;

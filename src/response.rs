@@ -5,9 +5,9 @@ use futures::Stream;
 use http::HeaderMap;
 use reqwest::{Error as ReqError, ResponseBuilderExt};
 
-use crate::replay::BodyStreamWithDelayIR;
 use ir::{HeadersIR, StatusCodeIR, UrlIR, VersionIR, sanitize_headers};
 use record::BodyStreamWithAcc;
+use replay::BodyStreamWithDelayIR;
 
 pub struct ERMResponseWithAcc<S> {
     pub body: BodyStreamWithAcc<S>,
@@ -59,7 +59,7 @@ impl IntoResponse for ERMResponseWithDelay {
         sanitize_headers(&mut current_headers);
         *response_headers = current_headers;
         incomplete_response
-            .body(self.body.stream())
+            .body(axum::body::Body::from_stream(self.body))
             .expect("Error when building a response")
     }
 }

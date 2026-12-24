@@ -4,33 +4,8 @@ use ahash::AHashMap;
 use dir_walker::Walker;
 use tracing::warn;
 
-use ir::DeserializationError;
+use super::{Matcher, StorageMatcherError};
 use ir::{Exchange, Format, Id, MockFileName, STAGING_DIR, deserialize};
-use std::{ffi::OsString, io, path::PathBuf};
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum StorageMatcherError {
-    #[error("could not deserialize the exchange at {1}. Underlying issue: {0}")]
-    ExchangeSerialization(DeserializationError, PathBuf),
-    #[error(
-        "file at {:?} does not have the expected filename: {:?}",
-        path,
-        expected_filename
-    )]
-    ExchangeSerializationFilename {
-        path: PathBuf,
-        expected_filename: OsString,
-    },
-    #[error("error reading '{1}. Underlying issue: {0}")]
-    ReadFile(io::Error, PathBuf),
-    #[error("could not walk directory '{1}. Underlying issue: {0}")]
-    RecursiveDirWalking(io::Error, PathBuf),
-}
-
-pub trait Matcher: Sized {
-    fn matches(&self, id: Id) -> Option<&Exchange>;
-}
 
 pub struct FSMatcher {
     map: AHashMap<Id, Exchange>,
