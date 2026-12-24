@@ -18,6 +18,31 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 
 `nix build .#checks.<system>.python-lint` runs ruff and ty on every Python script.
 
+## Writing a test
+
+A test is a `Scenario` from `scenario.py`: one step for each phase, in order. A step takes the
+state that the previous one returned, so `ty` rejects a step in the wrong phase. Each `post_` step
+returns the type it takes and does nothing by default. `teardown` always runs, on the last state
+reached.
+
+`offline_round_trip` records requests, stops the upstream, replays them and compares the answers:
+
+```python
+run_scenario(
+    offline_round_trip(
+        Handler,
+        Format.JSON,
+        Request("GET", "/path", ident="some-id"),
+        check_recording=check_recording,
+    )
+)
+```
+
+For other phases, build a `Scenario` from the steps in `scenario.py`, and use `chain` to run two in
+one phase. Avoid `dataclasses.replace` on a `Scenario`: `ty` does not check the steps it is given.
+
+`Scenario` is generic over the states between phases, so a test may also define its own.
+
 | Coverage plan | Observable result |
 | --- | --- |
 | Offline replay | RON and JSON fixtures replay seeded random binary bodies and headers, including repeated values, after the upstream stops. |

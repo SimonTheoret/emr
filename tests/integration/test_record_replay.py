@@ -1,12 +1,16 @@
 import random
 import string
-import tempfile
 import unittest
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 
-from erm_test_support import FORMATS, erm, request, upstream, wait_for
+from scenario import (
+    Format,
+    Recorded,
+    Request,
+    offline_round_trip,
+    run_scenario,
+)
 
 
 SEEDS_AND_BODY_SIZES = ((0, 1), (1, 257), (42, 4097), (4294967295, 65537))
@@ -41,7 +45,7 @@ def generate_response(seed: int, body_size: int) -> GeneratedResponse:
 
 class RecordReplayTest(unittest.TestCase):
     def test_replays_binary_exchange_after_upstream_stops(self) -> None:
-        for recording_format in FORMATS:
+        for recording_format in Format:
             for seed, body_size in SEEDS_AND_BODY_SIZES:
                 with self.subTest(
                     format=recording_format, seed=seed, body_size=body_size
@@ -51,7 +55,7 @@ class RecordReplayTest(unittest.TestCase):
                     )
 
     def check_offline_replay(
-        self, recording_format: str, expected: GeneratedResponse
+        self, recording_format: Format, expected: GeneratedResponse
     ) -> None:
         class BinaryResponse(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -68,28 +72,23 @@ class RecordReplayTest(unittest.TestCase):
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
-        with tempfile.TemporaryDirectory() as temporary:
-            mocks = Path(temporary, "mocks")
-            identifier = "binary-response"
-            fixture = mocks / f"{identifier}.{recording_format}"
-            format_args = ("--format", recording_format)
-            with upstream(BinaryResponse) as destination:
-                with erm(
-                    "record", mocks, "--destination", destination, *format_args
-                ) as recorder:
-                    self.assert_exchange(recorder.port, identifier, expected)
-                    wait_for(fixture.is_file, f"{fixture.name} was never published")
-                    self.assertEqual(recorder.stop(), 0, recorder.logs())
+        binary = Request("GET", "/binary", ident="binary-response")
 
-            with erm("replay", mocks, *format_args) as replayer:
-                self.assert_exchange(replayer.port, identifier, expected)
-                self.assertEqual(replayer.stop(), 0, replayer.logs())
+        def check_recording(state: Recorded) -> Recorded:
+            (exchange,) = state.recorded
+            response = exchange.response
+            self.assertEqual(response.status, 201)
+            for name, values in expected.headers.items():
+                received = [v for n, v in response.headers if n.lower() == name.lower()]
+                self.assertEqual(received, values, name)
+            self.assertEqual(response.body, expected.body)
+            return state
 
-    def assert_exchange(
-        self, port: int, identifier: str, expected: GeneratedResponse
-    ) -> None:
-        status, headers, body = request(port, "GET", "/binary", x_erm_id=identifier)
-        self.assertEqual(status, 201)
-        for name, values in expected.headers.items():
-            self.assertEqual(headers.get_all(name), values, name)
-        self.assertEqual(body, expected.body)
+        run_scenario(
+            offline_round_trip(
+                BinaryResponse,
+                recording_format,
+                binary,
+                check_recording=check_recording,
+            )
+        )

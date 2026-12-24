@@ -8,7 +8,7 @@ import tempfile
 import traceback
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -24,6 +24,8 @@ from erm_test_support import (
     wait_for,
 )
 
+MISMATCH_EXCERPT_CHARS = 500
+
 
 class SuppressedFailureError(RuntimeError):
     """A resource suppressed a run's failure: the ones released after it saw none."""
@@ -31,6 +33,14 @@ class SuppressedFailureError(RuntimeError):
 
 class ErmExitError(AssertionError):
     """ERM exited with a non-zero status when stopped."""
+
+
+class ReplayMismatchError(AssertionError):
+    """Replay answered differently from the recording."""
+
+
+class InvalidRoundTripError(ValueError):
+    """A round trip needs at least one request, each with an ident to find its mock."""
 
 
 class Format(StrEnum):
@@ -441,6 +451,69 @@ def stop_replayer(signum: int = signal.SIGTERM) -> Step[Replayed, ReplayStopped]
         return ReplayStopped(state.run, state.recorded, state.replayed)
 
     return step
+
+
+def assert_replay_matches_recording(state: Replayed) -> Replayed:
+    """Require replay to answer as recording did, header names in any order.
+
+    Without an upstream `Date`, ERM's server dates each response anew, so replay differs."""
+    if not state.recorded:
+        raise ReplayMismatchError("no response was recorded")
+    if len(state.replayed) != len(state.recorded):
+        raise ReplayMismatchError(
+            f"recorded {len(state.recorded)} responses but replayed {len(state.replayed)}"
+        )
+    for index, pair in enumerate(zip(state.recorded, state.replayed, strict=True)):
+        expected, actual = (_sort_header_names(exchange.response) for exchange in pair)
+        for part in fields(Response):
+            wanted, got = getattr(expected, part.name), getattr(actual, part.name)
+            if wanted != got:
+                raise ReplayMismatchError(
+                    f"response {index} has a different {part.name}\n"
+                    f"recorded {wanted!r:.{MISMATCH_EXCERPT_CHARS}}\n"
+                    f"replayed {got!r:.{MISMATCH_EXCERPT_CHARS}}"
+                )
+    return state
+
+
+# A scenario whose phases pass along the states defined here.
+type ErmScenario = Scenario[
+    Ready, Recording, Recorded, RecordingStopped, Replaying, Replayed, ReplayStopped
+]
+
+
+def offline_round_trip(
+    handler: type[BaseHTTPRequestHandler],
+    format: Format,
+    *requests: Request,
+    check_recording: PostStep[Recorded] = identity,
+) -> ErmScenario:
+    """Record `requests` against `handler`, stop it, then replay them and compare.
+
+    `check_recording` runs once the mocks are written, while ERM still records."""
+    idents = [sent.ident for sent in requests if sent.ident]
+    if not requests or len(idents) != len(requests):
+        raise InvalidRoundTripError(f"cannot round trip {requests!r}")
+    return Scenario(
+        setup=serve_upstream(handler),
+        launch_erm_record=launch_recorder("--format", format),
+        launch_record_requests=record_requests(*requests),
+        post_launch_record_requests=chain(
+            wait_for_mocks(format, *idents), check_recording
+        ),
+        stop_recording_erm=stop_recorder(),
+        post_stop_recording_erm=stop_upstream,
+        launch_erm_replay=launch_replayer("--format", format),
+        launch_replay_requests=replay_requests(*requests),
+        post_launch_replay_requests=assert_replay_matches_recording,
+        stop_replaying_erm=stop_replayer(),
+    )
+
+
+def _sort_header_names(response: Response) -> Response:
+    # The sort is stable, so each name keeps its values in order.
+    headers = sorted(response.headers, key=lambda header: header[0])
+    return replace(response, headers=tuple(headers))
 
 
 def _send(port: Port, requests: tuple[Request, ...]) -> tuple[Exchange, ...]:
