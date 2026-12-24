@@ -43,3 +43,32 @@ fn trim_ascii_whitespace(mut value: &[u8]) -> &[u8] {
     }
     value
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_connection_specific_headers_and_preserves_repeated_values() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("connection", "X-First ,  x-second"),
+            ("connection", "x-third"),
+            ("x-first", "1"),
+            ("x-second", "2"),
+            ("x-third", "3"),
+            ("host", "upstream"),
+            ("transfer-encoding", "chunked"),
+            ("content-length", "0"),
+            ("set-cookie", "a=1"),
+            ("set-cookie", "b=2"),
+        ] {
+            headers.append(name, value.parse().unwrap());
+        }
+
+        sanitize_headers(&mut headers);
+        assert_eq!(headers.len(), 2);
+        let cookies: Vec<_> = headers.get_all("set-cookie").iter().collect();
+        assert_eq!(cookies, ["a=1", "b=2"]);
+    }
+}

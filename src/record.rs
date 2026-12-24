@@ -57,6 +57,8 @@ async fn record_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::serve::serve_on_loopback;
+    use axum::response::Redirect;
     use axum::{
         Router,
         extract::Path,
@@ -67,18 +69,15 @@ mod tests {
     use ir::{Exchange, Format};
     use record::Redactions;
     use reqwest::Client;
-    use std::sync::Arc;
-    use std::{sync::Mutex, time::Duration};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
     use tempfile::TempDir;
     use tokio::{net::TcpListener, spawn, time::sleep};
     use tracing::subscriber::{DefaultGuard, set_default};
 
-    async fn serve_on_loopback(app: Router) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        spawn(async move { axum::serve(listener, app).await.unwrap() });
-        format!("http://{addr}/")
-    }
+    const MAX_REDIRECTS: usize = 1;
 
     /// Serves `record_request` in front of `upstream`; returns its URL and the mock dir.
     async fn record_in_front_of(upstream: Router) -> (String, TempDir) {
@@ -89,7 +88,7 @@ mod tests {
             destination: upstream.parse().unwrap(),
             mock_dir: dir.path().to_owned(),
             format: Format::Ron,
-            max_redirects: 10,
+            max_redirects: MAX_REDIRECTS,
             redactions,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -162,6 +161,32 @@ mod tests {
             .iter()
             .flat_map(|frame| frame.content.as_ref().to_vec())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn forwards_only_the_configured_number_of_redirects() {
+        let upstream = Router::new()
+            .route("/", get(|| async { Redirect::temporary("/second") }))
+            .route("/second", get(|| async { Redirect::temporary("/last") }))
+            .route("/last", get(|| async { "done" }));
+        let (erm, dir) = record_in_front_of(upstream).await;
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let missing = client.get(&erm).send().await.unwrap();
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+
+        let response = client
+            .get(erm)
+            .header("x-erm-id", "redirect")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(response.headers()["location"], "/last");
+        let exchange = wait_for_exchange(&dir, "redirect").await;
+        assert_eq!(exchange.response.parts.url.path(), "/second");
     }
 
     #[tokio::test]
