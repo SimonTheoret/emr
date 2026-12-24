@@ -25,6 +25,7 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 | Replay startup | Replay loads nested fixtures, ignores unrelated and temporary files, reports corrupt fixtures, and serves a stable snapshot after startup. |
 | Recording publication | A body cut short replaces the previous fixture with the frames received. A successful replacement publishes a complete fixture atomically. |
 | Streaming | The client can read the first chunk before the upstream releases the next. Replay retains the inter-chunk delay and body order. |
+| Log levels | The workspace crates share one level; `RUST_LOG` directives for one crate or a dependency change only that target. |
 | Packaged proxy | The NixOS VM uses the packaged CLI against HTTP and TLS upstreams. |
 
 CLI parsing, IR conversions, and redaction rules are covered by Rust unit tests.
