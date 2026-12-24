@@ -11,7 +11,7 @@ These commands run the suite against a local debug build. `nix develop` provides
 
 ```sh
 cargo build --locked --all-features
-ERM_BINARY=target/debug/erm python3 -m unittest discover -v -s tests/integration
+ERM_BINARY=target/debug/erm python3 -m unittest discover -v -s e2e
 ```
 
 The suite uses the real ERM executable, loopback HTTP, and private temporary directories.
