@@ -56,11 +56,11 @@
               features = [ ];
             }).erm;
 
-          integrationTest = import ./tests/integration {
+          e2eTest = import ./e2e {
             inherit pkgs;
             erm = erm;
           };
-          integrationTestStatic = import ./tests/integration {
+          e2eTestStatic = import ./e2e {
             inherit pkgs;
             erm = ermStatic;
           };
@@ -173,8 +173,8 @@
                   ruff format --no-cache --check . || status=1
                   ty check --error-on-warning || status=1
                   ty check --error-on-warning --python ${echoPython} \
-                    --python-version ${pkgs.python3.pythonVersion} tests/integration/echo.py || status=1
-                  grep -qF '"tests/integration/echo.py" = "${echoTarget}"' ruff.toml || {
+                    --python-version ${pkgs.python3.pythonVersion} e2e/echo.py || status=1
+                  grep -qF '"e2e/echo.py" = "${echoTarget}"' ruff.toml || {
                     echo "ruff.toml must target ${echoTarget} for echo.py, like the NixOS VM's Python"
                     status=1
                   }
@@ -183,27 +183,27 @@
                 '';
           }
           // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            process-integration =
-              pkgs.runCommand "erm-process-integration"
+            process-e2e =
+              pkgs.runCommand "erm-process-e2e"
                 {
                   nativeBuildInputs = [ pkgs.python315 ];
                   ERM_BINARY = pkgs.lib.getExe erm;
                   SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
                 }
                 ''
-                  python3 -B -m unittest discover -v -s ${./tests/integration}
+                  python3 -B -m unittest discover -v -s ${./e2e}
                   touch "$out"
                 '';
-            integration = integrationTest;
-            integration-static = integrationTestStatic;
+            e2e = e2eTest;
+            e2e-static = e2eTestStatic;
           };
 
           apps = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            integration-explore = {
+            e2e-explore = {
               type = "app";
               program =
                 let
-                  test = import ./tests/integration {
+                  test = import ./e2e {
                     inherit pkgs;
                     erm = erm;
                     explore = true;
@@ -211,11 +211,11 @@
                 in
                 "${test.driverInteractive}/bin/nixos-test-driver";
             };
-            integration-static-explore = {
+            e2e-static-explore = {
               type = "app";
               program =
                 let
-                  test = import ./tests/integration {
+                  test = import ./e2e {
                     inherit pkgs;
                     erm = ermStatic;
                     explore = true;
@@ -223,9 +223,9 @@
                 in
                 "${test.driverInteractive}/bin/nixos-test-driver";
             };
-            integration = {
+            e2e = {
               type = "app";
-              program = "${integrationTest.driverInteractive}/bin/nixos-test-driver";
+              program = "${e2eTest.driverInteractive}/bin/nixos-test-driver";
             };
           };
         }

@@ -22,7 +22,7 @@ let
       mockDirectory = "/var/lib/${name}/mocks";
     in
     {
-      description = "ERM integration test proxy (${name})";
+      description = "ERM e2e test proxy (${name})";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -35,7 +35,7 @@ let
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "erm-integration";
+  name = "erm-e2e";
 
   # The NixOS test driver's globalTimeout option is expressed in seconds.
   # Without KVM (e.g. aarch64 CI runners), booting the VMs alone takes ~3 minutes.
@@ -66,7 +66,7 @@ pkgs.testers.runNixOSTest {
         };
 
         systemd.services.go-httpbin-tls = {
-          description = "TLS go-httpbin for ERM integration tests";
+          description = "TLS go-httpbin for ERM e2e tests";
           wantedBy = [ "multi-user.target" ];
           serviceConfig = {
             User = "go-httpbin";

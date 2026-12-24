@@ -446,6 +446,7 @@ dependencies = [
  "http",
  "proptest",
  "reqwest",
+ "rustix",
  "tempfile",
  "thiserror",
  "tokio",
