@@ -3,6 +3,7 @@ use std::env;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
     EnvFilter,
+    filter::Directive,
     fmt::{self, format::FmtSpan},
 };
 
@@ -42,22 +43,29 @@ fn init_tracing_compact(env_filter: EnvFilter) {
 
 /// Filter for `rust_log` (`RUST_LOG` syntax) where the workspace crates share the global level
 /// (`--debug`, else `rust_log`'s, else info) unless a directive names them, e.g. `erm_ir=debug`.
+/// Like `EnvFilter`, falls back to info for every target when `rust_log` has no valid directive.
 fn give_env_filter(rust_log: &str, debug: bool) -> EnvFilter {
+    // Parsed as EnvFilter parses them, so the directives it ignores are ignored here too.
+    let directives: Vec<Directive> = rust_log
+        .split(',')
+        .filter_map(|directive| directive.parse().ok())
+        .collect();
     let global = if debug {
         Some(LevelFilter::DEBUG)
-    } else if rust_log.is_empty() {
+    } else if directives.is_empty() {
         Some(DEFAULT_LEVEL)
     } else {
-        rust_log
-            .rsplit(',')
-            .filter(|directive| !directive.is_empty())
-            .find_map(|directive| directive.parse::<LevelFilter>().ok())
+        // A directive without target, span or field displays as its bare level.
+        directives
+            .iter()
+            .rev()
+            .find_map(|directive| directive.to_string().parse::<LevelFilter>().ok())
     };
     let workspace = global.unwrap_or(DEFAULT_LEVEL);
-    let global = global.map(|level| level.to_string()).unwrap_or_default();
+    let global_directive = global.map(|level| level.to_string()).unwrap_or_default();
     // A later directive for the same target replaces an earlier one, and a longer target wins.
     EnvFilter::builder().parse_lossy(format!(
-        "{WORKSPACE_TARGET}={workspace},{rust_log},{global}"
+        "{WORKSPACE_TARGET}={workspace},{rust_log},{global_directive}"
     ))
 }
 
@@ -152,6 +160,13 @@ mod tests {
                 [L::INFO, L::INFO, L::INFO, L::INFO, L::DEBUG],
             ),
             ("hyper=debug", true, [L::DEBUG; 5]),
+            ("erm=verbose", false, [L::INFO; 5]),
+            (",", false, [L::INFO; 5]),
+            (
+                "+1,hyper=debug",
+                false,
+                [L::INFO, L::INFO, L::INFO, L::INFO, L::DEBUG],
+            ),
             (
                 "warn,hyper=trace,",
                 false,
