@@ -1,24 +1,14 @@
-use ron::{de, ser::to_string_pretty};
-use std::{ffi::OsString, io, path::PathBuf};
-
-#[cfg(feature = "json")]
-use serde_json::{from_slice, to_string_pretty as json_pretty_string};
-
-use crate::Format;
-use crate::ir::{Exchange, Id};
+use ir::{DeserializationError, Exchange, Id, SerializationError};
 use std::error::Error;
+use std::{ffi::OsString, io, path::PathBuf};
 use thiserror::Error;
 mod fs_matcher;
 mod fs_recorder;
-mod mock_file_name;
 mod redaction;
 
 pub use fs_matcher::FSMatcher;
 pub use fs_recorder::{FSRecorder, WriterPanicked};
-use mock_file_name::MockFileName;
 pub use redaction::{HeaderNamePattern, QueryRule, RedactionError, Redactions};
-
-const STAGING_DIR: &str = ".erm-staging";
 
 #[derive(Debug, Error)]
 pub enum StorageRecorderError {
@@ -63,43 +53,11 @@ pub trait Matcher: Sized {
     fn matches(&self, id: Id) -> Option<&Exchange>;
 }
 
-#[derive(Debug, Error)]
-pub struct SerializationError(Box<dyn Error + Send + Sync>);
-impl std::fmt::Display for SerializationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-fn serialize(ex: Exchange, format: Format) -> Result<String, SerializationError> {
-    match format {
-        Format::Ron => to_string_pretty(&ex, ron::ser::PrettyConfig::default())
-            .map_err(|err| SerializationError(Box::new(err))),
-        #[cfg(feature = "json")]
-        Format::Json => json_pretty_string(&ex).map_err(|err| SerializationError(Box::new(err))),
-    }
-}
-
-#[derive(Debug, Error)]
-pub struct DeserializationError(Box<dyn Error>);
-impl std::fmt::Display for DeserializationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-fn deserialize(data: &[u8], format: Format) -> Result<Exchange, DeserializationError> {
-    match format {
-        Format::Ron => de::from_bytes(data).map_err(|err| DeserializationError(Box::new(err))),
-        #[cfg(feature = "json")]
-        Format::Json => from_slice(data).map_err(|err| DeserializationError(Box::new(err))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use http::HeaderMap;
+    use ir::Format;
     use tempfile::TempDir;
 
     #[test]

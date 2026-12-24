@@ -1,4 +1,8 @@
 use http::StatusCode;
+use ir::{
+    ERMRequest, ERMResponseParts, Exchange, FinalResponse, HeadersIR, TimedFrame, UriIR, UrlIR,
+    VersionIR, sanitize_headers,
+};
 use std::{sync::Arc, time::Instant};
 use thiserror::Error;
 use tracing::{Span, error, instrument, warn};
@@ -15,11 +19,6 @@ use tokio::{
 use crate::{
     body_stream::{BodyEnd, BodyStreamWithAcc},
     cli::{CommonArgs, RecordArgs},
-    ir::{
-        self, ERMRequest, ERMResponseParts, Exchange, FinalResponse, HeadersIR, TimedFrame, UrlIR,
-        VersionIR,
-    },
-    proxy::{sanitize_headers, upstream_url},
     response::ERMResponseWithAcc,
     serve::{RequestError, convert_request, serve},
     storage::{FSRecorder, Recorder, StorageRecorderError, WriterPanicked},
@@ -113,6 +112,16 @@ struct RecordingState {
     storage: Arc<FSRecorder>,
 }
 
+/// Prefix an incoming origin-form path with the destination's base path.
+fn upstream_url(destination: &UrlIR, uri: &UriIR) -> UrlIR {
+    let mut upstream: UrlIR = destination.clone();
+    let mut path: String = destination.path().trim_end_matches('/').to_owned();
+    path.push_str(uri.path());
+    upstream.set_path(&path);
+    upstream.set_query(uri.query());
+    upstream
+}
+
 async fn forward_request(
     req: &ERMRequest,
     client: Client,
@@ -186,7 +195,6 @@ mod tests {
     use super::*;
     use crate::{
         Format,
-        ir::Id,
         storage::{FSMatcher, Matcher, Redactions},
     };
     use axum::{
@@ -196,6 +204,7 @@ mod tests {
     };
     use futures::{StreamExt, stream};
     use http::Method;
+    use ir::Id;
     use std::{sync::Mutex, time::Duration};
     use tempfile::TempDir;
     use tokio::{net::TcpListener, spawn, time::sleep};

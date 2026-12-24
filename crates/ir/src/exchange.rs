@@ -1,5 +1,4 @@
-use super::{FinalRequest, FinalResponse};
-use crate::ir::Id;
+use super::{FinalRequest, FinalResponse, Id};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,10 +23,10 @@ impl Exchange {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 impl Exchange {
     /// A minimal GET exchange with empty bodies, carrying the given headers.
-    pub(crate) fn with_headers(
+    pub fn with_headers(
         id: &str,
         request_headers: super::HeadersIR,
         response_headers: super::HeadersIR,

@@ -4,9 +4,9 @@ mod query;
 
 use thiserror::Error;
 
-use crate::ir::{ERM_HEADER_NAME, Exchange, HeaderNameIR};
 pub use header::HeaderNamePattern;
 use header::HeaderRedactions;
+use ir::{ERM_HEADER_NAME, Exchange, HeaderNameIR};
 use query::QueryModifier;
 pub use query::QueryRule;
 

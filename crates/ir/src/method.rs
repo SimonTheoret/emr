@@ -101,7 +101,7 @@ mod tests {
     use http::Method;
 
     use super::{ExtensionMethodIR, InvalidExtensionMethod, MethodIR};
-    use crate::ir::Exchange;
+    use crate::Exchange;
 
     fn round_trip_through_ron(token: &str) -> Result<(), String> {
         let method = Method::from_bytes(token.as_bytes()).unwrap();

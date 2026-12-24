@@ -11,7 +11,7 @@ use bytes::Bytes;
 use futures::Stream;
 use thiserror::Error;
 
-use crate::ir::{TextOrBytes, TimedFrame};
+use ir::{TextOrBytes, TimedFrame};
 
 /// How far a proxied body was read before it was dropped.
 /// `Unread` is normal: servers skip the body of HEAD, 1xx, 204 and 304 responses.
