@@ -28,3 +28,6 @@ check-workspace:
     for dependency in axum http tower-http; do
         cargo tree --workspace --all-features --locked -i "$dependency" > /dev/null
     done
+
+bench:
+    cargo bench --locked --bench replay_timing
