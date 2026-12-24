@@ -55,10 +55,8 @@ pub enum RecordingStopped {
     WriterPanicked(#[from] WriterPanicked),
 }
 
-#[instrument(skip_all)]
-pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), RecordingStopped> {
-    let max_redirects = args.max_redirects;
-    let client = ClientBuilder::new()
+pub fn create_client(max_redirects: usize) -> Client {
+    ClientBuilder::new()
         .use_rustls_tls()
         .user_agent("erm")
         .redirect(Policy::custom(move |attempt| {
@@ -70,7 +68,13 @@ pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), Recordin
         }))
         .referer(false)
         .build()
-        .expect("record client init error");
+        .expect("record client init error")
+}
+
+#[instrument(skip_all)]
+pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), RecordingStopped> {
+    let max_redirects = args.max_redirects;
+    let client = create_client(max_redirects);
     let redaction = args.redaction.into_redactions().expect("invalid redaction");
     let (stopped_tx, mut stopped) = oneshot::channel();
     let (storage, writer) = FSRecorder::new(
