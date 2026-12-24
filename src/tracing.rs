@@ -1,9 +1,14 @@
 use super::cli::TracingOutputStyleArgs;
+use std::env;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
     EnvFilter,
     fmt::{self, format::FmtSpan},
 };
+
+/// Target prefix of this binary and of every erm-* library crate.
+const WORKSPACE_TARGET: &str = "erm";
+const DEFAULT_LEVEL: LevelFilter = LevelFilter::INFO;
 
 pub enum TracingOutputStyle {
     Pretty,
@@ -18,13 +23,7 @@ impl From<TracingOutputStyleArgs> for TracingOutputStyle {
     }
 }
 
-fn init_tracing_pretty(debug: bool) {
-    let mut env_filter = EnvFilter::builder()
-        .with_default_directive(LevelFilter::INFO.into())
-        .from_env_lossy();
-    if debug {
-        env_filter = env_filter.add_directive(LevelFilter::DEBUG.into())
-    }
+fn init_tracing_pretty(env_filter: EnvFilter) {
     let format = fmt::format().pretty().with_source_location(false);
     tracing_subscriber::fmt()
         .event_format(format)
@@ -33,13 +32,7 @@ fn init_tracing_pretty(debug: bool) {
         .init();
 }
 
-fn init_tracing_compact(debug: bool) {
-    let mut env_filter = EnvFilter::builder()
-        .with_default_directive(LevelFilter::INFO.into())
-        .from_env_lossy();
-    if debug {
-        env_filter = env_filter.add_directive(LevelFilter::DEBUG.into())
-    }
+fn init_tracing_compact(env_filter: EnvFilter) {
     tracing_subscriber::fmt()
         .compact()
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
@@ -47,9 +40,202 @@ fn init_tracing_compact(debug: bool) {
         .init();
 }
 
+/// Filter for `rust_log` (`RUST_LOG` syntax) where the workspace crates share the global level
+/// (`--debug`, else `rust_log`'s, else info) unless a directive names them, e.g. `erm_ir=debug`.
+fn give_env_filter(rust_log: &str, debug: bool) -> EnvFilter {
+    let global = if debug {
+        Some(LevelFilter::DEBUG)
+    } else if rust_log.is_empty() {
+        Some(DEFAULT_LEVEL)
+    } else {
+        rust_log
+            .rsplit(',')
+            .filter(|directive| !directive.is_empty())
+            .find_map(|directive| directive.parse::<LevelFilter>().ok())
+    };
+    let workspace = global.unwrap_or(DEFAULT_LEVEL);
+    let global = global.map(|level| level.to_string()).unwrap_or_default();
+    // A later directive for the same target replaces an earlier one, and a longer target wins.
+    EnvFilter::builder().parse_lossy(format!(
+        "{WORKSPACE_TARGET}={workspace},{rust_log},{global}"
+    ))
+}
+
 pub fn init_tracing(style: TracingOutputStyle, debug: bool) {
+    let rust_log = env::var(EnvFilter::DEFAULT_ENV).unwrap_or_default();
+    let env_filter = give_env_filter(&rust_log, debug);
     match style {
-        TracingOutputStyle::Pretty => init_tracing_pretty(debug),
-        TracingOutputStyle::Compact => init_tracing_compact(debug),
+        TracingOutputStyle::Pretty => init_tracing_pretty(env_filter),
+        TracingOutputStyle::Compact => init_tracing_compact(env_filter),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::{prelude::*, sample::select};
+    use tracing::{
+        Level, Metadata, Subscriber,
+        callsite::{Callsite, Identifier},
+        field::FieldSet,
+        metadata::Kind,
+        subscriber::Interest,
+    };
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const LEVELS: [LevelFilter; 6] = [
+        LevelFilter::OFF,
+        LevelFilter::ERROR,
+        LevelFilter::WARN,
+        LevelFilter::INFO,
+        LevelFilter::DEBUG,
+        LevelFilter::TRACE,
+    ];
+    const LIBRARIES: [&str; 3] = ["erm_ir", "erm_record", "erm_replay"];
+    const DEPENDENCY: &str = "hyper";
+
+    /// Lets the tests build event metadata without registering it, so tracing's global interest
+    /// cache, shared with tests that run in parallel, never decides for the filter.
+    struct UnregisteredCallsite;
+    impl Callsite for UnregisteredCallsite {
+        fn set_interest(&self, _: Interest) {}
+        fn metadata(&self) -> &Metadata<'_> {
+            unreachable!("EnvFilter only compares callsite identifiers")
+        }
+    }
+    static CALLSITE: UnregisteredCallsite = UnregisteredCallsite;
+
+    /// The most verbose level the filter enables for each of `targets`.
+    fn give_levels<const N: usize>(
+        rust_log: &str,
+        debug: bool,
+        targets: [&str; N],
+    ) -> [LevelFilter; N] {
+        let subscriber = tracing_subscriber::registry().with(give_env_filter(rust_log, debug));
+        targets.map(|target| {
+            [
+                Level::TRACE,
+                Level::DEBUG,
+                Level::INFO,
+                Level::WARN,
+                Level::ERROR,
+            ]
+            .into_iter()
+            .find(|&level| {
+                let fields = FieldSet::new(&[], Identifier(&CALLSITE));
+                let event = Metadata::new(
+                    "event",
+                    target,
+                    level,
+                    None,
+                    None,
+                    None,
+                    fields,
+                    Kind::EVENT,
+                );
+                subscriber.enabled(&event)
+            })
+            .map_or(LevelFilter::OFF, LevelFilter::from_level)
+        })
+    }
+
+    #[test]
+    fn levels_without_workspace_directives() {
+        use LevelFilter as L;
+        // Targets: erm, erm_ir, erm_record::storage, erm_replay, hyper.
+        for (rust_log, debug, expected) in [
+            ("", false, [L::INFO; 5]),
+            ("", true, [L::DEBUG; 5]),
+            (
+                "hyper=debug",
+                false,
+                [L::INFO, L::INFO, L::INFO, L::INFO, L::DEBUG],
+            ),
+            ("hyper=debug", true, [L::DEBUG; 5]),
+            (
+                "warn,hyper=trace,",
+                false,
+                [L::WARN, L::WARN, L::WARN, L::WARN, L::TRACE],
+            ),
+            (
+                "error,hyper=debug,warn",
+                false,
+                [L::WARN, L::WARN, L::WARN, L::WARN, L::DEBUG],
+            ),
+            (
+                "erm::serve=trace",
+                false,
+                [L::INFO, L::INFO, L::INFO, L::INFO, L::OFF],
+            ),
+            (
+                "erm=info",
+                true,
+                [L::INFO, L::INFO, L::INFO, L::INFO, L::DEBUG],
+            ),
+        ] {
+            let targets = [
+                "erm",
+                "erm_ir",
+                "erm_record::storage",
+                "erm_replay",
+                DEPENDENCY,
+            ];
+            assert_eq!(
+                give_levels(rust_log, debug, targets),
+                expected,
+                "RUST_LOG={rust_log:?} debug={debug}"
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn workspace_follows_global_level(global in select(&LEVELS[..]), debug: bool) {
+            let shared = if debug { LevelFilter::DEBUG } else { global };
+            let [erm, ir, record, replay, dependency] = give_levels(
+                &global.to_string(),
+                debug,
+                ["erm", "erm_ir", "erm_record::storage", "erm_replay", DEPENDENCY],
+            );
+            prop_assert_eq!([erm, ir, record, replay, dependency], [shared; 5]);
+        }
+
+        #[test]
+        fn erm_directive_sets_every_workspace_crate(
+            global in select(&LEVELS[..]),
+            erm in select(&LEVELS[..]),
+            debug: bool,
+        ) {
+            let [binary, ir, record, replay] = give_levels(
+                &format!("{global},erm={erm}"),
+                debug,
+                ["erm::serve", "erm_ir", "erm_record", "erm_replay"],
+            );
+            prop_assert_eq!([binary, ir, record, replay], [erm; 4]);
+        }
+
+        #[test]
+        fn library_directive_overrides_only_that_library(
+            global in select(&LEVELS[..]),
+            erm in select(&LEVELS[..]),
+            library in select(&LIBRARIES[..]),
+            level in select(&LEVELS[..]),
+            library_first: bool,
+            debug: bool,
+        ) {
+            let directives = [format!("erm={erm}"), format!("{library}={level}")];
+            let [first, second] = if library_first {
+                [&directives[1], &directives[0]]
+            } else {
+                [&directives[0], &directives[1]]
+            };
+            let rust_log = format!("{global},{first},{second}");
+            let [binary, ir, record, replay] =
+                give_levels(&rust_log, debug, ["erm", "erm_ir", "erm_record", "erm_replay"]);
+            for (target, actual) in [("erm", binary), ("erm_ir", ir), ("erm_record", record), ("erm_replay", replay)] {
+                let expected = if target == library { level } else { erm };
+                prop_assert_eq!(actual, expected, "target {} for RUST_LOG={:?}", target, rust_log);
+            }
+        }
     }
 }

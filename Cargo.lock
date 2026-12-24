@@ -444,6 +444,7 @@ dependencies = [
  "eyre",
  "futures",
  "http",
+ "proptest",
  "reqwest",
  "tempfile",
  "thiserror",
