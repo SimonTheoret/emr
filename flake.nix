@@ -56,11 +56,11 @@
               features = [ ];
             }).erm;
 
-          integrationTest = import ./tests/integration {
+          integrationTest = import ./e2e {
             inherit pkgs;
             erm = erm;
           };
-          integrationTestStatic = import ./tests/integration {
+          integrationTestStatic = import ./e2e {
             inherit pkgs;
             erm = ermStatic;
           };
@@ -173,8 +173,8 @@
                   ruff format --no-cache --check . || status=1
                   ty check --error-on-warning || status=1
                   ty check --error-on-warning --python ${echoPython} \
-                    --python-version ${pkgs.python3.pythonVersion} tests/integration/echo.py || status=1
-                  grep -qF '"tests/integration/echo.py" = "${echoTarget}"' ruff.toml || {
+                    --python-version ${pkgs.python3.pythonVersion} e2e/echo.py || status=1
+                  grep -qF '"e2e/echo.py" = "${echoTarget}"' ruff.toml || {
                     echo "ruff.toml must target ${echoTarget} for echo.py, like the NixOS VM's Python"
                     status=1
                   }
@@ -191,7 +191,7 @@
                   SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
                 }
                 ''
-                  python3 -B -m unittest discover -v -s ${./tests/integration}
+                  python3 -B -m unittest discover -v -s ${./e2e}
                   touch "$out"
                 '';
             integration = integrationTest;
@@ -203,7 +203,7 @@
               type = "app";
               program =
                 let
-                  test = import ./tests/integration {
+                  test = import ./e2e {
                     inherit pkgs;
                     erm = erm;
                     explore = true;
@@ -215,7 +215,7 @@
               type = "app";
               program =
                 let
-                  test = import ./tests/integration {
+                  test = import ./e2e {
                     inherit pkgs;
                     erm = ermStatic;
                     explore = true;
