@@ -2,6 +2,7 @@
 
 pub mod erm;
 pub mod http;
+pub mod round_trip;
 pub mod scenario;
 pub mod upstream;
 pub mod wait;
