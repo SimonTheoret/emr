@@ -21,4 +21,3 @@ tokio = { workspace = true, features = ["time"] }
 http.workspace = true
 ir = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
