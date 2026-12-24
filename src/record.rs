@@ -138,6 +138,7 @@ mod tests {
         let logs = Logs::default();
         let writer = logs.clone();
         let subscriber = tracing_subscriber::fmt()
+            .with_env_filter("erm=info")
             .with_writer(move || writer.clone())
             .with_ansi(false)
             .finish();

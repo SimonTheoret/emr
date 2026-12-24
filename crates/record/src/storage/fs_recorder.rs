@@ -13,6 +13,8 @@ use thiserror::Error;
 use tokio::sync::oneshot;
 use tracing::{Span, error, info};
 
+const LOG_TARGET: &str = "erm::storage::fs_recorder";
+
 /// Queues exchanges for the writer thread.
 pub struct FSRecorder {
     tx: Sender<(Exchange, Span)>,
@@ -41,9 +43,9 @@ impl WriterPanicked {
 impl FSWriter {
     /// Blocks until the writer thread stops.
     pub fn wait(self) -> Result<(), WriterPanicked> {
-        info!("Waiting on writer.");
+        info!(target: LOG_TARGET, "Waiting on writer.");
         self.0.join().map_err(WriterPanicked::new)?;
-        info!("Writer is done.");
+        info!(target: LOG_TARGET, "Writer is done.");
         Ok(())
     }
 }
@@ -91,11 +93,11 @@ impl FSRecorder {
                 let _guard = span.enter();
                 match f(&owned_dir, ex) {
                     Ok(()) => {
-                        info!("Written exchange to disk");
+                        info!(target: LOG_TARGET, "Written exchange to disk");
                         None
                     }
                     Err(e) => {
-                        error!("Error with exchange: {e}");
+                        error!(target: LOG_TARGET, "Error with exchange: {e}");
                         Some(e)
                     }
                 }
