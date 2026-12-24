@@ -29,7 +29,7 @@ jobs:
         run: |
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
             --jq '.[] | .filename, (.previous_filename // empty)')
-          protected=$(grep -E '^(tests/|flake\.nix$|ruff\.toml$|ty\.toml$|\.github/workflows/(ci|protected-paths)\.yml$)' <<<"$files" | sort -u || true)
+          protected=$(grep -E '^(tests/|benches/|scripts/|flake\.nix$|ruff\.toml$|ty\.toml$|\.github/workflows/(ci|protected-paths)\.yml$)' <<<"$files" | sort -u || true)
           if [[ -z $protected ]]; then
             echo "No protected path changed."
           elif [[ $LABELED == true ]]; then

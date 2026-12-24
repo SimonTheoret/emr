@@ -97,6 +97,40 @@ jobs:
       - *cargo-cache
       - run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command cargo test
 
+  replay-timing:
+    name: replay timing benchmark
+    # Runs on main too: that records post-merge timing and seeds the cache pull requests restore.
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    needs: [clippy, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # bench-compare.sh archives the base commit.
+          fetch-depth: 0
+      - *install-nix
+      - *devshell-cache
+      - *cargo-cache
+      - name: Test the regression gate
+        run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command python3 -B -m unittest discover -v -s scripts
+      - name: Compare replay timing with the base branch
+        env:
+          BASE_REV: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+        run: nix develop --profile "$RUNNER_TEMP/dev-shell" --command scripts/bench-compare.sh "$BASE_REV"
+      - name: Upload the criterion report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay-timing-criterion
+          path: target/criterion
+          if-no-files-found: ignore
+          retention-days: 14
+
   windows-build:
     name: cargo build --all-targets (${{ matrix.runner }})
     needs: [fmt, actionlint, clippy, test]

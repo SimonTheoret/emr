@@ -24,6 +24,8 @@ replay/matching exists as a library function but is not called from the request 
 - `just bench` — criterion benchmark (`benches/replay_timing.rs`) of how far the frame gaps a
   client sees are from the recorded `tslf`, replayed by the real binary over loopback. It reports
   that deviation, not run time; fixtures are built with the library's `write_mock`.
+- `just bench-compare [base]` — runs that benchmark at `base` (default `main`), then on the
+  working tree, each with its own harness; `scripts/bench_gate.py` fails on a regression.
 - `cargo run -- record -D <destination-url>` / `cargo run -- replay` — start the proxy. The mode
   is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
   `-I/--ignore-header-regex`, `-q/-Q` `--ignore-query[-regex]`, `-r/-R` `--replace-query[-regex]`) exist only under
@@ -36,12 +38,14 @@ replay/matching exists as a library function but is not called from the request 
 - `nix build` builds the statically linked release binary; `nix build .#dockerImage` builds the
   container image.
 - `.github/workflows/ci.yml` runs formatting, Clippy, tests, compilation, Nix packaging, and the
-  Nix-built Docker image for pull requests and pushes to `main`.
+  Nix-built Docker image for pull requests and pushes to `main`. Its `replay-timing` job runs
+  `scripts/bench-compare.sh` against the PR's base branch, or on `main` against the previous commit.
 - `nix build .#checks.<system>.python-lint` runs ruff and ty (configured in `ruff.toml` and
   `ty.toml`) on every Python script; CI runs it too.
-- `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `flake.nix`, `ci.yml`,
-  `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration` label. It runs `main`'s copy
-  (`pull_request_target`), so a change to the guard takes effect only after merge.
+- `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `benches/`, `scripts/`,
+  `flake.nix`, `ci.yml`, `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration`
+  label. It runs `main`'s copy (`pull_request_target`), so a change to the guard takes effect only
+  after merge.
 
 ## Architecture
 
