@@ -4,12 +4,14 @@ use axum::{
     extract::{Request, State},
     response::{IntoResponse, Response},
     routing::{any, get},
+    serve::{Listener, ListenerExt},
 };
 use http::{HeaderMap, StatusCode};
 use reqwest::ResponseBuilderExt;
-use tokio::signal;
+use std::net::SocketAddr;
+use tokio::{net::TcpStream, signal};
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, Span, field::Empty, field::debug, info, info_span};
+use tracing::{Level, Span, field::Empty, field::debug, info, info_span, warn};
 use uuid::Uuid;
 
 use ir::{ERM_HEADER_NAME, ERMRequest, ERMResponseParts, Id, InvalidId, sanitize_headers};
@@ -137,6 +139,19 @@ async fn health() -> StatusCode {
     StatusCode::OK
 }
 
+/// Listens on every interface. Accepted sockets disable Nagle's algorithm: it would hold a
+/// replayed body's small frames back until the client acknowledges earlier ones.
+async fn bind_listener(port: u16) -> impl Listener<Io = TcpStream, Addr = SocketAddr> {
+    tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
+        .await
+        .expect("record listener init error")
+        .tap_io(|tcp| {
+            if let Err(err) = tcp.set_nodelay(true) {
+                warn!("Could not disable Nagle's algorithm on a connection: {err}");
+            }
+        })
+}
+
 pub fn router<S, F, R>(
     state: S,
     handler: impl Fn(S, Request) -> F + Copy + Send + Sync + 'static,
@@ -169,11 +184,7 @@ pub async fn serve<S, F, R>(
             .on_response(DefaultOnResponse::new().level(Level::INFO)),
     );
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
-        .await
-        .expect("record listener init error");
-
-    axum::serve(listener, app)
+    axum::serve(bind_listener(port).await, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("serving init error");
@@ -185,4 +196,20 @@ pub async fn serve_on_loopback(app: Router) -> String {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{addr}/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_connections_disable_nagles_algorithm() {
+        let mut listener = bind_listener(0).await;
+        let port = listener.local_addr().unwrap().port();
+        let _client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+
+        let (accepted, _) = listener.accept().await;
+
+        assert!(accepted.nodelay().unwrap());
+    }
 }
