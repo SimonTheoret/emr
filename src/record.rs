@@ -6,9 +6,10 @@ use tracing::instrument;
 
 use crate::{
     cli::{CommonArgs, RecordArgs},
-    response::ERMResponseWithAcc,
-    serve::{RequestError, convert_request, serve},
+    serve::{ERMResponse, RequestError, convert_request, serve},
 };
+
+type ERMResponseWithAcc<S> = ERMResponse<record::BodyStreamWithAcc<S>>;
 
 #[derive(Debug, Error)]
 enum RecordError {
@@ -50,13 +51,7 @@ async fn record_request(
     RecordError,
 > {
     let (parts, body) = app_state.handle(convert_request(req).await?).await?;
-    Ok(ERMResponseWithAcc {
-        body,
-        url: parts.url,
-        version: parts.version,
-        headers: parts.headers,
-        status: parts.status,
-    })
+    Ok(ERMResponseWithAcc { parts, body })
 }
 
 #[cfg(test)]

@@ -1,16 +1,18 @@
 use axum::{
     Router,
+    body::Body,
     extract::{Request, State},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{any, get},
 };
-use http::StatusCode;
+use http::{HeaderMap, StatusCode};
+use reqwest::ResponseBuilderExt;
 use tokio::signal;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, Span, field::Empty, field::debug, info, info_span};
 use uuid::Uuid;
 
-use ir::{ERM_HEADER_NAME, ERMRequest, Id, InvalidId};
+use ir::{ERM_HEADER_NAME, ERMRequest, ERMResponseParts, Id, InvalidId, sanitize_headers};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -46,6 +48,30 @@ pub async fn convert_request(req: Request) -> Result<ERMRequest, RequestError> {
         uri: uri.into(),
         id,
     })
+}
+
+pub struct ERMResponse<S> {
+    pub parts: ERMResponseParts,
+    pub body: S,
+}
+
+impl<S> IntoResponse for ERMResponse<S>
+where
+    S: futures::TryStream<Ok = bytes::Bytes> + Send + 'static,
+    S::Error: Into<axum::BoxError>,
+{
+    fn into_response(self) -> Response {
+        let mut response = Response::builder()
+            .status(self.parts.status)
+            .version(self.parts.version.into())
+            .url(self.parts.url.0);
+        let mut headers: HeaderMap = self.parts.headers.into();
+        sanitize_headers(&mut headers);
+        *response.headers_mut().expect("invalid response metadata") = headers;
+        response
+            .body(Body::from_stream(self.body))
+            .expect("Error when building a response")
+    }
 }
 
 /// Root span for every HTTP exchange. It covers the handler, the streamed

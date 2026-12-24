@@ -8,7 +8,6 @@ pub use ir::Format;
 mod cli;
 mod record;
 mod replay;
-mod response;
 mod serve;
 mod tracing;
 use crate::cli::FormatArg;

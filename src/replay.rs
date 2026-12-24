@@ -7,9 +7,10 @@ use tracing::instrument;
 
 use crate::{
     cli::CommonArgs,
-    response::ERMResponseWithDelay,
-    serve::{RequestError, convert_request, serve},
+    serve::{ERMResponse, RequestError, convert_request, serve},
 };
+
+type ERMResponseWithDelay = ERMResponse<replay::BodyStreamWithDelayIR>;
 
 #[derive(Debug, Error)]
 enum ReplayError {
@@ -35,13 +36,7 @@ async fn replay_request(
     req: Request,
 ) -> Result<ERMResponseWithDelay, ReplayError> {
     let (parts, body) = app_state.handle(convert_request(req).await?).await?;
-    Ok(ERMResponseWithDelay {
-        body,
-        url: parts.url,
-        version: parts.version,
-        headers: parts.headers,
-        status: parts.status,
-    })
+    Ok(ERMResponseWithDelay { parts, body })
 }
 
 #[instrument(skip_all)]
