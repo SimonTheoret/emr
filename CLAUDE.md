@@ -21,6 +21,9 @@ replay/matching exists as a library function but is not called from the request 
 - `cargo fmt --check` — check formatting (`rustfmt.toml` sets `reorder_imports = true`; stable
   rustfmt will warn about `format_code_in_doc_comments` being unstable — that warning is expected
   and the command still succeeds).
+- `just bench` — criterion benchmark (`benches/replay_timing.rs`) of how far the frame gaps a
+  client sees are from the recorded `tslf`, replayed by the real binary over loopback. It reports
+  that deviation, not run time; fixtures are built with the library's `write_mock`.
 - `cargo run -- record -D <destination-url>` / `cargo run -- replay` — start the proxy. The mode
   is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
   `-I/--ignore-header-regex`, `-q/-Q` `--ignore-query[-regex]`, `-r/-R` `--replace-query[-regex]`) exist only under
