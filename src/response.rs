@@ -5,10 +5,9 @@ use futures::Stream;
 use http::HeaderMap;
 use reqwest::{Error as ReqError, ResponseBuilderExt};
 
-use super::{HeadersIR, StatusCodeIR, UrlIR, VersionIR};
+use crate::ir::{HeadersIR, StatusCodeIR, UrlIR, VersionIR};
 use crate::{
-    ir::{BodyStreamWithDelayIR, body_stream::BodyStreamWithAcc},
-    proxy::sanitize_headers,
+    body_stream::BodyStreamWithAcc, proxy::sanitize_headers, replay::BodyStreamWithDelayIR,
 };
 
 pub struct ERMResponseWithAcc<S> {

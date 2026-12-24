@@ -4,20 +4,37 @@ use thiserror::Error;
 use tokio::time::sleep;
 use tracing::instrument;
 
-use axum::{
-    extract::{Request, State},
-    response::IntoResponse,
-};
+use axum::{extract::Request, response::IntoResponse};
 use eyre::eyre;
 
 use crate::{
     cli::CommonArgs,
-    ir::{
-        BodyStreamWithDelayIR, ERMRequest, ERMResponseParts, ERMResponseWithDelay, Id, RequestError,
-    },
-    serve::serve,
+    ir::{ERMResponseParts, Id, TimedFrame},
+    response::ERMResponseWithDelay,
+    serve::{RequestError, convert_request, serve},
     storage::{FSMatcher, Matcher},
 };
+
+use futures::{StreamExt, stream};
+use std::convert::Infallible;
+
+pub struct BodyStreamWithDelayIR(axum::body::Body);
+
+impl BodyStreamWithDelayIR {
+    pub fn new(frames: Vec<TimedFrame>) -> Self {
+        Self(axum::body::Body::from_stream(stream::iter(frames).then(
+            |frame| async move {
+                if !frame.tslf.is_zero() {
+                    sleep(frame.tslf).await;
+                }
+                Ok::<_, Infallible>(frame.content)
+            },
+        )))
+    }
+    pub fn stream(self) -> axum::body::Body {
+        self.0
+    }
+}
 
 #[derive(Clone)]
 struct ReplayingState {
@@ -47,10 +64,10 @@ impl IntoResponse for ReplayError {
 
 #[instrument(skip_all)]
 async fn replay_request(
-    State(app_state): State<ReplayingState>,
+    app_state: ReplayingState,
     req: Request,
 ) -> Result<ERMResponseWithDelay, ReplayError> {
-    let erm_req = ERMRequest::from_request(req).await?;
+    let erm_req = convert_request(req).await?;
     let id = erm_req.id.clone();
     let storage = app_state.storage;
     let (rep, delay) = match storage.matches(id.clone()) {

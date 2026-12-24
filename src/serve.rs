@@ -1,7 +1,7 @@
 use axum::{
     Router,
-    extract::Request,
-    handler::Handler,
+    extract::{Request, State},
+    response::IntoResponse,
     routing::{any, get},
 };
 use http::StatusCode;
@@ -10,7 +10,43 @@ use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, Span, field::Empty, field::debug, info, info_span};
 use uuid::Uuid;
 
-use crate::ir::ERM_HEADER_NAME;
+use crate::ir::{ERM_HEADER_NAME, ERMRequest, Id, InvalidId};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum RequestError {
+    #[error("error when converting the request body to bytes. Body too big: {}", 0)]
+    BodyTooBig(#[from] axum::Error),
+    #[error("'x-erm-id' header is missing")]
+    ErrorMissingHeader,
+    #[error(transparent)]
+    InvalidId(#[from] InvalidId),
+}
+
+pub async fn convert_request(req: Request) -> Result<ERMRequest, RequestError> {
+    let (parts, body_req) = req.into_parts();
+
+    let http::request::Parts {
+        method,
+        version,
+        mut headers,
+        uri,
+        ..
+    } = parts;
+    let id = headers
+        .remove(ERM_HEADER_NAME)
+        .ok_or(RequestError::ErrorMissingHeader)?;
+    let id = Id::parse(id.as_bytes())?;
+    let body = axum::body::to_bytes(body_req, usize::MAX).await?;
+    Ok(ERMRequest {
+        body,
+        method: method.into(),
+        version: version.into(),
+        headers: headers.into(),
+        uri: uri.into(),
+        id,
+    })
+}
 
 /// Root span for every HTTP exchange. It covers the handler, the streamed
 /// response body and the tasks/threads that inherit it. `id` is the
@@ -75,21 +111,37 @@ async fn health() -> StatusCode {
     StatusCode::OK
 }
 
-pub async fn serve<T: 'static, A: Clone + Sync + Send + 'static, F: Handler<T, A> + Copy>(
-    port: u16,
-    state: A,
-    handler: F,
-) {
-    let app = Router::new()
-        .route("/", any(handler))
+pub fn router<S, F, R>(
+    state: S,
+    handler: impl Fn(S, Request) -> F + Copy + Send + Sync + 'static,
+) -> Router
+where
+    S: Clone + Sync + Send + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: IntoResponse,
+{
+    let adapt = move |State(state): State<S>, req: Request| handler(state, req);
+    Router::new()
+        .route("/", any(adapt))
         .route("/__health", get(health))
-        .route("/{*wildcard}", any(handler))
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(request_span)
-                .on_response(DefaultOnResponse::new().level(Level::INFO)),
-        )
-        .with_state(state.clone());
+        .route("/{*wildcard}", any(adapt))
+        .with_state(state)
+}
+
+pub async fn serve<S, F, R>(
+    port: u16,
+    state: S,
+    handler: impl Fn(S, Request) -> F + Copy + Send + Sync + 'static,
+) where
+    S: Clone + Sync + Send + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: IntoResponse,
+{
+    let app = router(state, handler).layer(
+        TraceLayer::new_for_http()
+            .make_span_with(request_span)
+            .on_response(DefaultOnResponse::new().level(Level::INFO)),
+    );
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
         .await

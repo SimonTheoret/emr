@@ -3,10 +3,7 @@ use std::{sync::Arc, time::Instant};
 use thiserror::Error;
 use tracing::{Span, error, instrument, warn};
 
-use axum::{
-    extract::{Request, State},
-    response::IntoResponse,
-};
+use axum::{extract::Request, response::IntoResponse};
 
 use reqwest::{Client, ClientBuilder, redirect::Policy};
 use tokio::{
@@ -16,13 +13,15 @@ use tokio::{
 };
 
 use crate::{
+    body_stream::{BodyEnd, BodyStreamWithAcc},
     cli::{CommonArgs, RecordArgs},
     ir::{
-        self, BodyEnd, BodyStreamWithAcc, ERMRequest, ERMResponseParts, ERMResponseWithAcc,
-        Exchange, FinalResponse, HeadersIR, RequestError, TimedFrame, UrlIR, VersionIR,
+        self, ERMRequest, ERMResponseParts, Exchange, FinalResponse, HeadersIR, TimedFrame, UrlIR,
+        VersionIR,
     },
     proxy::{sanitize_headers, upstream_url},
-    serve::serve,
+    response::ERMResponseWithAcc,
+    serve::{RequestError, convert_request, serve},
     storage::{FSRecorder, Recorder, StorageRecorderError, WriterPanicked},
 };
 
@@ -133,7 +132,7 @@ async fn forward_request(
 
 #[instrument(skip_all)]
 async fn record_request(
-    State(app_state): State<RecordingState>,
+    app_state: RecordingState,
     req: Request,
 ) -> Result<
     ERMResponseWithAcc<
@@ -142,7 +141,7 @@ async fn record_request(
     RecordError,
 > {
     let storage = app_state.storage.clone();
-    let erm_req = ERMRequest::from_request(req).await?;
+    let erm_req = convert_request(req).await?;
     let id = erm_req.id.clone();
     let start = Instant::now();
     let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
@@ -223,12 +222,7 @@ mod tests {
                     .0,
             ),
         };
-        let erm = serve_on_loopback(
-            Router::new()
-                .route("/{*path}", any(record_request))
-                .with_state(state),
-        )
-        .await;
+        let erm = serve_on_loopback(crate::serve::router(state, record_request)).await;
         (erm, dir)
     }
 
