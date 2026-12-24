@@ -158,17 +158,6 @@ class ReplayStopped:
     replayed: tuple[Exchange, ...]
 
 
-type State = (
-    Run
-    | Ready
-    | Recording
-    | Recorded
-    | RecordingStopped
-    | Replaying
-    | Replayed
-    | ReplayStopped
-)
-
 # An action that takes a run from one state to the next.
 type Step[Before, After] = Callable[[Before], After]
 # An action between two steps, which keeps the kind of state.
@@ -179,7 +168,7 @@ def identity[S](state: S) -> S:
     return state
 
 
-def ignore(_state: State) -> None:
+def ignore(_state: object) -> None:
     pass
 
 
@@ -189,90 +178,138 @@ def chain[A, B, C](first: Step[A, B], second: Step[B, C]) -> Step[A, C]:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Scenario:
+class Scenario[
+    SetUp,
+    RecorderUp,
+    RecordSent,
+    RecorderDown,
+    ReplayerUp,
+    ReplaySent,
+    ReplayerDown,
+]:
     """The step of each phase, in order; each takes what the previous one returned.
 
-    Teardown always runs, on the last state reached."""
+    The type parameters are the states between the main phases, so a test may use its
+    own. Teardown always runs, on the last state reached."""
 
-    setup: Step[Run, Ready]
-    launch_erm_record: Step[Ready, Recording]
-    post_launch_erm_record: PostStep[Recording] = identity
-    launch_record_requests: Step[Recording, Recorded]
-    post_launch_record_requests: PostStep[Recorded] = identity
-    stop_recording_erm: Step[Recorded, RecordingStopped]
-    post_stop_recording_erm: PostStep[RecordingStopped] = identity
-    launch_erm_replay: Step[RecordingStopped, Replaying]
-    post_launch_erm_replay: PostStep[Replaying] = identity
-    launch_replay_requests: Step[Replaying, Replayed]
-    post_launch_replay_requests: PostStep[Replayed] = identity
-    stop_replaying_erm: Step[Replayed, ReplayStopped]
-    post_stop_replaying_erm: PostStep[ReplayStopped] = identity
-    teardown: Step[State, None] = ignore
+    setup: Step[Run, SetUp]
+    launch_erm_record: Step[SetUp, RecorderUp]
+    post_launch_erm_record: PostStep[RecorderUp] = identity
+    launch_record_requests: Step[RecorderUp, RecordSent]
+    post_launch_record_requests: PostStep[RecordSent] = identity
+    stop_recording_erm: Step[RecordSent, RecorderDown]
+    post_stop_recording_erm: PostStep[RecorderDown] = identity
+    launch_erm_replay: Step[RecorderDown, ReplayerUp]
+    post_launch_erm_replay: PostStep[ReplayerUp] = identity
+    launch_replay_requests: Step[ReplayerUp, ReplaySent]
+    post_launch_replay_requests: PostStep[ReplaySent] = identity
+    stop_replaying_erm: Step[ReplaySent, ReplayerDown]
+    post_stop_replaying_erm: PostStep[ReplayerDown] = identity
+    teardown: Step[
+        Run
+        | SetUp
+        | RecorderUp
+        | RecordSent
+        | RecorderDown
+        | ReplayerUp
+        | ReplaySent
+        | ReplayerDown,
+        None,
+    ] = ignore
+
+    def run_phases_then_teardown(self, run: Run) -> None:
+        reached: (
+            Run
+            | SetUp
+            | RecorderUp
+            | RecordSent
+            | RecorderDown
+            | ReplayerUp
+            | ReplaySent
+            | ReplayerDown
+        ) = run
+
+        def teardown() -> None:
+            _run_phase("teardown", self.teardown, reached)
+
+        try:
+            reached = ready = _run_phase("setup", self.setup, run)
+            reached = recording = _run_phase(
+                "launch_erm_record", self.launch_erm_record, ready
+            )
+            reached = recording = _run_phase(
+                "post_launch_erm_record", self.post_launch_erm_record, recording
+            )
+            reached = recorded = _run_phase(
+                "launch_record_requests", self.launch_record_requests, recording
+            )
+            reached = recorded = _run_phase(
+                "post_launch_record_requests",
+                self.post_launch_record_requests,
+                recorded,
+            )
+            reached = stopped = _run_phase(
+                "stop_recording_erm", self.stop_recording_erm, recorded
+            )
+            reached = stopped = _run_phase(
+                "post_stop_recording_erm", self.post_stop_recording_erm, stopped
+            )
+            reached = replaying = _run_phase(
+                "launch_erm_replay", self.launch_erm_replay, stopped
+            )
+            reached = replaying = _run_phase(
+                "post_launch_erm_replay", self.post_launch_erm_replay, replaying
+            )
+            reached = replayed = _run_phase(
+                "launch_replay_requests", self.launch_replay_requests, replaying
+            )
+            reached = replayed = _run_phase(
+                "post_launch_replay_requests",
+                self.post_launch_replay_requests,
+                replayed,
+            )
+            reached = finished = _run_phase(
+                "stop_replaying_erm", self.stop_replaying_erm, replayed
+            )
+            reached = _run_phase(
+                "post_stop_replaying_erm", self.post_stop_replaying_erm, finished
+            )
+        except BaseException as error:
+            _run_noting_failure(error, "teardown", teardown)
+            raise
+        teardown()
 
 
-def run_scenario(scenario: Scenario) -> None:
+def run_scenario[
+    SetUp,
+    RecorderUp,
+    RecordSent,
+    RecorderDown,
+    ReplayerUp,
+    ReplaySent,
+    ReplayerDown,
+](
+    scenario: Scenario[
+        SetUp,
+        RecorderUp,
+        RecordSent,
+        RecorderDown,
+        ReplayerUp,
+        ReplaySent,
+        ReplayerDown,
+    ],
+) -> None:
     """Run every phase in a private workdir, then release the run's resources.
 
     A teardown or release failure after an earlier failure is added as a note to it."""
     with tempfile.TemporaryDirectory(prefix="erm-") as workdir:
         run = Run(Path(workdir), ExitStack())
         try:
-            _run_phases_then_teardown(scenario, run)
+            scenario.run_phases_then_teardown(run)
         except BaseException as error:
             _release_after(error, run)
             raise
         run.resources.close()
-
-
-def _run_phases_then_teardown(scenario: Scenario, run: Run) -> None:
-    progress = _Progress(run)
-
-    def teardown() -> None:
-        _run_phase("teardown", scenario.teardown, progress.reached)
-
-    try:
-        _run_phases(scenario, run, progress)
-    except BaseException as error:
-        _run_noting_failure(error, "teardown", teardown)
-        raise
-    teardown()
-
-
-@dataclass
-class _Progress:
-    """The last state a run reached."""
-
-    reached: State
-
-    def advance[Before, After: State](
-        self, phase: str, step: Step[Before, After], state: Before
-    ) -> After:
-        after = _run_phase(phase, step, state)
-        self.reached = after
-        return after
-
-
-def _run_phases(s: Scenario, run: Run, progress: _Progress) -> None:
-    advance = progress.advance
-    ready = advance("setup", s.setup, run)
-
-    recording = advance("launch_erm_record", s.launch_erm_record, ready)
-    recording = advance("post_launch_erm_record", s.post_launch_erm_record, recording)
-    recorded = advance("launch_record_requests", s.launch_record_requests, recording)
-    recorded = advance(
-        "post_launch_record_requests", s.post_launch_record_requests, recorded
-    )
-    stopped = advance("stop_recording_erm", s.stop_recording_erm, recorded)
-    stopped = advance("post_stop_recording_erm", s.post_stop_recording_erm, stopped)
-
-    replaying = advance("launch_erm_replay", s.launch_erm_replay, stopped)
-    replaying = advance("post_launch_erm_replay", s.post_launch_erm_replay, replaying)
-    replayed = advance("launch_replay_requests", s.launch_replay_requests, replaying)
-    replayed = advance(
-        "post_launch_replay_requests", s.post_launch_replay_requests, replayed
-    )
-    finished = advance("stop_replaying_erm", s.stop_replaying_erm, replayed)
-    advance("post_stop_replaying_erm", s.post_stop_replaying_erm, finished)
 
 
 def _run_phase[Before, After](
