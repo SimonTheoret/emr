@@ -1323,6 +1323,7 @@ dependencies = [
  "http",
  "ir",
  "regex",
+ "reqwest",
  "tempfile",
  "thiserror",
  "tokio",

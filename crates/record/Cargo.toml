@@ -15,8 +15,9 @@ thiserror.workspace = true
 tracing.workspace = true
 http.workspace = true
 regex = "1.13.2"
+reqwest.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 url.workspace = true
 
 [dev-dependencies]

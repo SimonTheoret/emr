@@ -1,28 +1,13 @@
-use http::StatusCode;
-use ir::{
-    ERMRequest, ERMResponseParts, Exchange, FinalResponse, HeadersIR, TimedFrame, UriIR, UrlIR,
-    VersionIR, sanitize_headers,
-};
-use std::{sync::Arc, time::Instant};
-use thiserror::Error;
-use tracing::{Span, error, instrument, warn};
-
 use axum::{extract::Request, response::IntoResponse};
-
-use reqwest::{Client, ClientBuilder, redirect::Policy};
-use tokio::{
-    select,
-    sync::oneshot::{self, error::RecvError},
-    task::spawn_blocking,
-};
+use http::StatusCode;
+use record::{RecordConfig, RecordingState, RecordingStopped, run};
+use thiserror::Error;
+use tracing::instrument;
 
 use crate::{
     cli::{CommonArgs, RecordArgs},
     response::ERMResponseWithAcc,
     serve::{RequestError, convert_request, serve},
-};
-use record::{
-    BodyEnd, BodyStreamWithAcc, FSRecorder, Recorder, StorageRecorderError, WriterPanicked,
 };
 
 #[derive(Debug, Error)]
@@ -42,102 +27,16 @@ impl IntoResponse for RecordError {
     }
 }
 
-#[derive(Debug, Error)]
-pub enum RecordingStopped {
-    #[error("could not initialize the recording storage: {0}")]
-    StorageInit(StorageRecorderError),
-    #[error(transparent)]
-    WriteFailed(StorageRecorderError),
-    #[error("the writer thread stopped without reporting an error")]
-    WriterVanished(#[source] RecvError),
-    #[error(transparent)]
-    WriterPanicked(#[from] WriterPanicked),
-}
-
 #[instrument(skip_all)]
 pub async fn record(common: CommonArgs, args: RecordArgs) -> Result<(), RecordingStopped> {
-    let max_redirects = args.max_redirects;
-    let client = ClientBuilder::new()
-        .use_rustls_tls()
-        .user_agent("erm")
-        .redirect(Policy::custom(move |attempt| {
-            if attempt.previous().len() > max_redirects {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .referer(false)
-        .build()
-        .expect("record client init error");
-    let redaction = args.redaction.into_redactions().expect("invalid redaction");
-    let (stopped_tx, mut stopped) = oneshot::channel();
-    let (storage, writer) = FSRecorder::new(
-        &common.mock_dir,
-        common.format.into(),
-        redaction,
-        stopped_tx,
-    )
-    .map_err(RecordingStopped::StorageInit)?;
-    let state = RecordingState {
-        client,
+    let config = RecordConfig {
+        mock_dir: common.mock_dir,
+        format: common.format.into(),
         destination: args.destination,
-        storage: Arc::new(storage),
+        max_redirects: args.max_redirects,
+        redactions: args.redaction.into_redactions().expect("invalid redaction"),
     };
-    select! {
-        () = serve(common.port, state, record_request) => {}
-        report = &mut stopped => {
-            return Err(match report {
-                Ok(failure) => RecordingStopped::WriteFailed(failure),
-                Err(closed) => RecordingStopped::WriterVanished(closed),
-            });
-        }
-    }
-
-    // Connections can outlive `serve` while they drop their response bodies, whose
-    // recorders keep the writer running until the last exchange is queued.
-    let span = Span::current();
-    spawn_blocking(move || span.in_scope(|| writer.wait()))
-        .await
-        .expect("the writer wait task panicked")?;
-    match stopped.try_recv() {
-        Ok(failure) => Err(RecordingStopped::WriteFailed(failure)),
-        Err(_) => Ok(()),
-    }
-}
-
-#[derive(Clone)]
-struct RecordingState {
-    client: Client,
-    destination: UrlIR,
-    storage: Arc<FSRecorder>,
-}
-
-/// Prefix an incoming origin-form path with the destination's base path.
-fn upstream_url(destination: &UrlIR, uri: &UriIR) -> UrlIR {
-    let mut upstream: UrlIR = destination.clone();
-    let mut path: String = destination.path().trim_end_matches('/').to_owned();
-    path.push_str(uri.path());
-    upstream.set_path(&path);
-    upstream.set_query(uri.query());
-    upstream
-}
-
-async fn forward_request(
-    req: &ERMRequest,
-    client: Client,
-    destination: &UrlIR,
-) -> Result<reqwest::Response, RecordError> {
-    let destination = upstream_url(destination, &req.uri);
-    let mut headers: http::HeaderMap = req.headers.clone().into();
-    sanitize_headers(&mut headers);
-    Ok(client
-        .request(req.method.clone().into(), destination.0)
-        .headers(headers)
-        .version(req.version.into())
-        .body(req.body.clone())
-        .send()
-        .await?)
+    run(config, |state| serve(common.port, state, record_request)).await
 }
 
 #[instrument(skip_all)]
@@ -150,44 +49,13 @@ async fn record_request(
     >,
     RecordError,
 > {
-    let storage = app_state.storage.clone();
-    let erm_req = convert_request(req).await?;
-    let id = erm_req.id.clone();
-    let start = Instant::now();
-    let rep = forward_request(&erm_req, app_state.client.clone(), &app_state.destination).await?;
-    let delay = Instant::now() - start;
-    let url: UrlIR = rep.url().clone().into();
-    let version: VersionIR = rep.version().into();
-    let headers: HeadersIR = rep.headers().clone().into();
-    let status: ir::StatusCodeIR = rep.status().into();
-    let parts = ERMResponseParts {
-        url: url.clone(),
-        version,
-        headers: headers.clone(),
-        status,
-    };
-    let span = Span::current();
-    let save_exchange = move |body: Vec<TimedFrame>, end: BodyEnd| {
-        let _entered = span.enter();
-        if end.is_abrupt() {
-            warn!(
-                "response body of exchange {id} ended abruptly ({end:?}); saving the {} frames received",
-                body.len()
-            );
-        }
-        let response = FinalResponse { parts, body };
-        let exchange = Exchange::new((erm_req, delay).into(), response, id);
-        if let Err(error) = storage.save(exchange) {
-            error!("Error with exchange when saving: {error}");
-        }
-    };
-    let body = BodyStreamWithAcc::new(rep.bytes_stream(), save_exchange);
+    let (parts, body) = app_state.handle(convert_request(req).await?).await?;
     Ok(ERMResponseWithAcc {
         body,
-        url,
-        version,
-        headers,
-        status,
+        url: parts.url,
+        version: parts.version,
+        headers: parts.headers,
+        status: parts.status,
     })
 }
 
@@ -201,8 +69,10 @@ mod tests {
     };
     use futures::{StreamExt, stream};
     use http::Method;
-    use ir::Format;
+    use ir::{Exchange, Format};
     use record::Redactions;
+    use reqwest::Client;
+    use std::sync::Arc;
     use std::{sync::Mutex, time::Duration};
     use tempfile::TempDir;
     use tokio::{net::TcpListener, spawn, time::sleep};
@@ -220,17 +90,24 @@ mod tests {
         let upstream = serve_on_loopback(upstream).await;
         let dir = TempDir::new().unwrap();
         let redactions = Redactions::new(vec![], vec![], vec![]).unwrap();
-        let state = RecordingState {
-            client: Client::new(),
+        let config = RecordConfig {
             destination: upstream.parse().unwrap(),
-            storage: Arc::new(
-                FSRecorder::new(dir.path(), Format::Ron, redactions, oneshot::channel().0)
-                    .unwrap()
-                    .0,
-            ),
+            mock_dir: dir.path().to_owned(),
+            format: Format::Ron,
+            max_redirects: 10,
+            redactions,
         };
-        let erm = serve_on_loopback(crate::serve::router(state, record_request)).await;
-        (erm, dir)
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        spawn(async move {
+            run(config, |state| async move {
+                let app = crate::serve::router(state, record_request);
+                axum::serve(listener, app).await.unwrap();
+            })
+            .await
+            .unwrap();
+        });
+        (format!("http://{addr}/"), dir)
     }
 
     async fn wait_for_exchange(dir: &TempDir, id: &str) -> Exchange {
