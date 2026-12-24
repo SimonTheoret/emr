@@ -13,12 +13,8 @@ use proptest::{
     sample::select,
     test_runner::{FileFailurePersistence, RngAlgorithm, TestRng, TestRunner},
 };
-use rustix::process::Signal;
 
-use crate::harness::{
-    http::{Exchange, Request},
-    scenario::Run,
-};
+use crate::harness::{http::Request, round_trip::run_offline_round_trip, scenario::Recorded};
 
 const STATUS: StatusCode = StatusCode::CREATED;
 const MAX_BODY_SIZE: usize = 65_537;
@@ -44,18 +40,19 @@ impl GeneratedResponse {
         body.into()
     }
 
-    fn assert_answered(&self, phase: &str, exchanges: &[Exchange]) {
+    fn assert_recorded(&self, recorded: &Recorded) {
         let body = self.give_body();
-        for Exchange { response, .. } in exchanges {
-            assert_eq!(response.status, STATUS, "{phase} status");
+        for exchange in &recorded.recorded {
+            let response = &exchange.response;
+            assert_eq!(response.status, STATUS, "recorded status");
             for name in self.headers.keys() {
                 let expected: Vec<_> = self.headers.get_all(name).iter().collect();
                 let actual: Vec<_> = response.headers.get_all(name).iter().collect();
-                assert_eq!(actual, expected, "{phase} header {name}");
+                assert_eq!(actual, expected, "recorded header {name}");
             }
             assert!(
                 response.body == body,
-                "{phase} gave a {}-byte body instead of the {}-byte one sent",
+                "recorded a {}-byte body instead of the {}-byte one sent",
                 response.body.len(),
                 body.len(),
             );
@@ -107,35 +104,14 @@ fn answer_with(response: GeneratedResponse) -> Router {
 }
 
 async fn check_offline_replay(format: Format, expected: GeneratedResponse) {
-    let format_arg = format.to_string();
-    let format_args = ["--format", &format_arg];
-    let id = Id::parse(b"binary-response").expect("a valid x-erm-id");
     let request = Request {
         method: Method::GET,
         path: "/binary".to_owned(),
-        id: id.clone(),
+        id: Id::parse(b"binary-response").expect("a valid x-erm-id"),
     };
-    let recorded = Run::new()
-        .serve_upstream(answer_with(expected.clone()))
-        .await
-        .launch_recorder(&format_args)
-        .await
-        .record_requests([request])
-        .await;
-    expected.assert_answered("recording", &recorded.recorded);
-    let replayed = recorded
-        .wait_for_mocks(format, &[id])
-        .await
-        .stop_recorder(Signal::TERM)
-        .await
-        .stop_upstream()
-        .await
-        .launch_replayer(&format_args)
-        .await
-        .replay_recorded_requests()
-        .await
-        .assert_matches_recording();
-    replayed.stop_replayer(Signal::TERM).await;
+    let upstream = answer_with(expected.clone());
+    let check_recording = |recorded: &Recorded| expected.assert_recorded(recorded);
+    run_offline_round_trip(upstream, format, vec![request], check_recording).await;
 }
 
 /// Runs `CASES` cases. Unlike `proptest!`, it ignores `PROPTEST_CASES`, which would multiply the
