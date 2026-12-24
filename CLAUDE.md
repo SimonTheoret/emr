@@ -42,9 +42,10 @@ replay/matching exists as a library function but is not called from the request 
   `scripts/bench-compare.sh` against the PR's base branch, or on `main` against the previous commit.
 - `nix build .#checks.<system>.python-lint` runs ruff and ty (configured in `ruff.toml` and
   `ty.toml`) on every Python script; CI runs it too.
-- `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `flake.nix`, `ci.yml`,
-  `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration` label. It runs `main`'s copy
-  (`pull_request_target`), so a change to the guard takes effect only after merge.
+- `.github/workflows/protected-paths.yml` fails a PR that changes `tests/`, `benches/`, `scripts/`,
+  `flake.nix`, `ci.yml`, `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration`
+  label. It runs `main`'s copy (`pull_request_target`), so a change to the guard takes effect only
+  after merge.
 
 ## Architecture
 
