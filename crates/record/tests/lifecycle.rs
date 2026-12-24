@@ -1,5 +1,5 @@
+use erm_record::{RecordConfig, RecordingStopped, Redactions, StorageRecorderError, run};
 use ir::{Format, STAGING_DIR};
-use record::{RecordConfig, RecordingStopped, Redactions, StorageRecorderError, run};
 use std::{path::Path, time::Duration};
 
 fn config(mock_dir: &Path) -> RecordConfig {

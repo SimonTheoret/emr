@@ -438,12 +438,12 @@ dependencies = [
  "axum",
  "bytes",
  "clap",
+ "erm-ir",
+ "erm-record",
+ "erm-replay",
  "eyre",
  "futures",
  "http",
- "ir",
- "record",
- "replay",
  "reqwest",
  "tempfile",
  "thiserror",
@@ -453,6 +453,55 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "erm-ir"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "eyre",
+ "http",
+ "proptest",
+ "ron",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "erm-record"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "erm-ir",
+ "futures",
+ "http",
+ "regex",
+ "reqwest",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "erm-replay"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "bytes",
+ "dir_walker",
+ "erm-ir",
+ "futures",
+ "http",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -890,22 +939,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
-name = "ir"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "eyre",
- "http",
- "proptest",
- "ron",
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1314,23 +1347,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "record"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures",
- "http",
- "ir",
- "regex",
- "reqwest",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1367,22 +1383,6 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
-
-[[package]]
-name = "replay"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "bytes",
- "dir_walker",
- "futures",
- "http",
- "ir",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "reqwest"

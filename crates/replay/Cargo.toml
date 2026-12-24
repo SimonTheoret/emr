@@ -1,5 +1,5 @@
 [package]
-name = "replay"
+name = "erm-replay"
 version = "0.1.0"
 edition.workspace = true
 publish = false

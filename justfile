@@ -21,9 +21,9 @@ check-workspace:
             exit 1
         fi
     }
-    check_crate ir 'axum|reqwest|record|replay'
-    check_crate record 'axum|replay'
-    check_crate replay 'axum|reqwest|record'
+    check_crate erm-ir 'axum|reqwest|erm-record|erm-replay'
+    check_crate erm-record 'axum|erm-replay'
+    check_crate erm-replay 'axum|reqwest|erm-record'
     # Cargo rejects ambiguous package names when more than one version resolves.
     for dependency in axum http tower-http; do
         cargo tree --workspace --all-features --locked -i "$dependency" > /dev/null

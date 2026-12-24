@@ -1,5 +1,5 @@
 [package]
-name = "ir"
+name = "erm-ir"
 version = "0.1.0"
 edition.workspace = true
 publish = false
