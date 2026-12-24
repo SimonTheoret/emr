@@ -28,5 +28,6 @@ The suite uses the real ERM executable, loopback HTTP, and private temporary dir
 | Log levels | The workspace crates share one level; `RUST_LOG` directives for one crate or a dependency change only that target. |
 | Packaged proxy | The NixOS VM uses the packaged CLI against HTTP and TLS upstreams. |
 
-CLI parsing, IR conversions, and redaction rules are covered by Rust unit tests.
+CLI parsing, IR conversions, and redaction rules are covered by Rust unit tests. The Rust
+integration suite in `tests/integration` (`cargo test`) also covers graceful shutdown.
 The NixOS echo harness covers broad request-forwarding fidelity.

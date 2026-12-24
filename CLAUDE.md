@@ -12,8 +12,10 @@ replay/matching exists as a library function but is not called from the request 
 
 ## Commands
 
-- `cargo test` — run all tests: unit tests in `src/matching.rs` and a proptest RON round-trip test
-  in `src/ir.rs`. `tests/` exists but is empty; there is no integration suite.
+- `cargo test --workspace --all-features` — run every crate's tests, including the integration
+  suite in `tests/integration/`, which runs the `erm` binary (Unix only). Without
+  `--all-features`, JSON cases are skipped; CI runs both. The Nix package build runs `erm`'s tests
+  (release, no JSON).
 - `cargo test <name>` — run a single test by substring match (e.g. `cargo test matching::`).
 - `cargo build --all-targets` — a plain `cargo build` does not compile test modules, so it will not
   catch a broken test call site.
@@ -25,7 +27,8 @@ replay/matching exists as a library function but is not called from the request 
   is a subcommand; `-D/--destination` and the redaction flags (`-i/--ignore-header`,
   `-I/--ignore-header-regex`, `-q/-Q` `--ignore-query[-regex]`, `-r/-R` `--replace-query[-regex]`) exist only under
   `record`. Shared flags are global (before or after the
-  mode): `-d/--mock-dir` defaults to `mocks` (created if missing), `-p` (port) to `4321`.
+  mode): `-d/--mock-dir` defaults to `mocks` (`record` creates it; `replay` fails without it),
+  `-p` (port) to `4321` (`0` picks a free port, logged as `Listening on <address>`).
 - `nix develop` (or `direnv allow`, since `.envrc` is `use flake`) for the dev shell, which
   includes `cargo-nextest`, `cargo-insta`, `cargo-expand`, and `gdb`. It sets
   `RUSTC_WRAPPER=sccache`, so compiled crates are cached in `~/.cache/sccache` across checkouts and
@@ -36,6 +39,7 @@ replay/matching exists as a library function but is not called from the request 
   Nix-built Docker image for pull requests and pushes to `main`.
 - `nix build .#checks.<system>.python-lint` runs ruff and ty (configured in `ruff.toml` and
   `ty.toml`) on every Python script; CI runs it too.
+- `e2e/` holds the Python end-to-end suite; see `e2e/README.md`.
 - `.github/workflows/protected-paths.yml` fails a PR that changes `e2e/`, `tests/`, `flake.nix`, `ci.yml`,
   `ruff.toml`, `ty.toml`, or itself unless the PR has the `integration` label. It runs `main`'s copy
   (`pull_request_target`), so a change to the guard takes effect only after merge.

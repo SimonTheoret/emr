@@ -1,6 +1,7 @@
-//! What the integration tests share: ERM processes and scenarios.
+//! What the integration tests share: ERM processes, upstreams and scenario states.
 
 pub mod erm;
 pub mod http;
 pub mod scenario;
+pub mod upstream;
 pub mod wait;
