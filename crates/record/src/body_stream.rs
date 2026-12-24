@@ -1,7 +1,6 @@
 use std::{
     fmt::Display,
     mem::take,
-    option::Option,
     pin::Pin,
     task::{Context, Poll},
     time::Instant,
@@ -38,7 +37,8 @@ type OnEndFn = Box<dyn FnOnce(Vec<TimedFrame>, BodyEnd) + Send>;
 pub struct BodyStreamWithAcc<S> {
     stream: Pin<Box<S>>,
     frames: Vec<TimedFrame>,
-    last_frame: Option<Instant>,
+    /// When the previous frame, or else the headers, arrived.
+    previous_frame_at: Instant,
     end: BodyEnd,
     on_end_fn: Option<OnEndFn>,
 }
@@ -46,12 +46,13 @@ pub struct BodyStreamWithAcc<S> {
 impl<S> BodyStreamWithAcc<S> {
     pub fn new(
         stream: S,
+        headers_received: Instant,
         on_end_fn: impl FnOnce(Vec<TimedFrame>, BodyEnd) + Send + 'static,
     ) -> Self {
         Self {
             stream: Box::pin(stream),
             frames: Vec::new(),
-            last_frame: None,
+            previous_frame_at: headers_received,
             end: BodyEnd::Unread,
             on_end_fn: Some(Box::new(on_end_fn)),
         }
@@ -96,10 +97,10 @@ where
                     let now = Instant::now();
                     let tf = TimedFrame {
                         content: TextOrBytes::from(b.clone()),
-                        tslf: now - this.last_frame.unwrap_or(now),
+                        tslf: now - this.previous_frame_at,
                     };
                     this.frames.push(tf);
-                    this.last_frame = Some(now);
+                    this.previous_frame_at = now;
                     Poll::Ready(Some(Ok(b)))
                 }
             },
@@ -140,8 +141,9 @@ mod tests {
     /// Polls the body `polls` times, drops it, and returns what `on_end` received.
     fn drop_after(upstream: Upstream, polls: usize) -> (Vec<Vec<u8>>, BodyEnd) {
         let (tx, rx) = mpsc::channel();
-        let mut body =
-            BodyStreamWithAcc::new(upstream, move |frames, end| tx.send((frames, end)).unwrap());
+        let mut body = BodyStreamWithAcc::new(upstream, Instant::now(), move |frames, end| {
+            tx.send((frames, end)).unwrap()
+        });
         for _ in 0..polls {
             body.next().now_or_never();
         }
